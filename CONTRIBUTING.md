@@ -137,6 +137,46 @@ deployments pull that name, so it is kept as it is. Changing it would make
 the next release publish under a new name while the deployments stay on the
 last image of the old one.
 
+## The documentation site
+
+The site under `docs/` is published at
+<https://datagems-eosc.github.io/data-model-management/>, one version per
+release, with `latest` pointing to the newest. Change it like code, on a
+branch: `make docs` serves it locally, and CI builds it on every pull request.
+Releasing publishes it (step 4 above).
+
+### The `gh-pages` branch
+
+GitHub Pages serves the `gh-pages` branch as it is. [mike](https://github.com/jimporter/mike)
+writes it, from `.github/workflows/deploy-docs.yml`: each publish adds one
+commit with the built site. It shares no files with `main`:
+
+| Path | Content |
+| - | - |
+| `vX.Y.Z/` | The built site of one release |
+| `latest/` | The built site of the newest release |
+| `versions.json` | The versions and their aliases, which the site's version selector reads |
+| `index.html` | Redirects to `latest/` |
+| `.nojekyll` | Makes Pages serve the files as they are |
+| `README.md` | Says what the branch is, for whoever opens it on GitHub |
+
+- Never commit to `gh-pages` by hand, never branch from it, and never merge
+  it into another branch or another branch into it. Whatever is on it is
+  public on the site.
+- To publish a release's docs again, start the documentation workflow by
+  hand with the release's tag, as step 4 above says. Do not run `mike deploy`
+  yourself: the workflow builds from the tag and decides whether `latest`
+  moves.
+- To withdraw a release's docs, which is the one change made by hand, from an
+  up-to-date `main`:
+
+  ```
+  git fetch origin gh-pages:gh-pages
+  uv run --group docs mike delete --push <vX.Y.Z> --config-file docs/mkdocs.yml
+  ```
+
+  Never delete the version `latest` points to.
+
 ## Deploying
 
 A release reaches a cluster when its deployment repository pins the new image
