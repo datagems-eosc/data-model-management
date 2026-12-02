@@ -7,6 +7,16 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `python -m dmm_api.tools.grafeo_upgrade_check`: the steps that write
+  (`writes`, `transactions`, `concurrency`, `benchmark`) now run whenever both
+  instances hold the same nodes and relationships, even if another `data/*`
+  check fails. `data/two-hop-paths` and the benchmark's `two-hop` query count
+  only paths that use two different relationships, so a version that lets
+  one relationship fill both hops no longer fails the check, and the
+  benchmark times the same paths on both versions.
+
 ## [0.4.7] - 2026-11-27
 
 ### Fixed

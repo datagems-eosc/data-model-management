@@ -333,28 +333,35 @@ def test_the_deadline_ends_the_run_with_exit_2(monkeypatch):
     ]
 
 
-def _snapshot(nodes):
+def _snapshot(**changed):
     return {
-        "nodes": nodes,
-        "edges": [],
+        "nodes": ["a"],
+        "edges": ["e"],
         "labels": [],
         "types": [],
         "two-hops": [],
         "ordered": [],
+        **changed,
     }
 
 
 @pytest.mark.parametrize(
-    ("new_nodes", "written"),
+    ("new_snapshot", "written"),
     [
-        (["a"], ["writes", "transactions", "concurrency"]),
-        (["a", "b"], []),
+        (_snapshot(), ["writes", "transactions", "concurrency"]),
+        (_snapshot(nodes=["a", "b"]), []),
+        (_snapshot(edges=["e", "f"]), []),
+        # A version that counts paths differently holds the same data.
+        (
+            _snapshot(**{"two-hops": ['["x","x",1]']}),
+            ["writes", "transactions", "concurrency"],
+        ),
     ],
 )
-def test_phase_first_writes_only_when_both_start_with_the_same_data(
-    monkeypatch, new_nodes, written
+def test_phase_first_writes_only_when_both_hold_the_same_nodes_and_edges(
+    monkeypatch, new_snapshot, written
 ):
-    snapshots = {"old": _snapshot(["a"]), "new": _snapshot(new_nodes)}
+    snapshots = {"old": _snapshot(), "new": new_snapshot}
     monkeypatch.setattr(check, "snapshot", lambda instance: snapshots[instance.name])
     calls = []
     run = object.__new__(check.Run)
@@ -379,3 +386,27 @@ def test_phase_first_writes_only_when_both_start_with_the_same_data(
             "with the same data, so they may not be two copies of one backup"
             for step in ("writes", "transactions", "concurrency")
         ]
+
+
+class _Recorder:
+    def __init__(self):
+        self.queries = []
+
+    def rows(self, cypher):
+        self.queries.append(cypher)
+        return []
+
+
+def test_two_hop_paths_count_each_relationship_once_per_path():
+    # Grafeo 0.5 lets one relationship fill both r1 and r2, so a self-loop
+    # adds a path; 0.6 does not. Asking for distinct relationships compares
+    # the data, not each version's default.
+    instance = _Recorder()
+    check.snapshot(instance)
+    two_hop = [q for q in instance.queries if "(a)-[r1]->(b)-[r2]->(c)" in q]
+    assert two_hop == [
+        f"MATCH (a)-[r1]->(b)-[r2]->(c) WHERE r1 <> r2 AND {check._not_test('a')} "
+        f"AND {check._not_test('b')} AND {check._not_test('c')} "
+        "RETURN type(r1) AS first, type(r2) AS second, count(*) AS paths "
+        "ORDER BY first, second"
+    ]
