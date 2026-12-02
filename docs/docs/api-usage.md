@@ -47,7 +47,7 @@ curl -X POST "https://datagems-dev.scayle.es/dmm/api/v1/data-workflow" \
  -F "file_name=zoo.csv" \
  -F "dataset_id=c893daaf-680f-4947-88e5-03fd61900795" | python -m json.tool
 ```
-Example data file: [tests/data/zoo/zoo-2024.csv](tests/data/zoo/zoo-2024.csv) (command path when running from `tests`: `data/zoo/zoo-2024.csv`).
+Example data file: [tests/data/zoo/zoo-2024.csv](https://github.com/datagems-eosc/data-model-management/blob/main/tests/data/zoo/zoo-2024.csv) (command path when running from `tests`: `data/zoo/zoo-2024.csv`).
 
 The API returns:
 ```json
@@ -80,7 +80,7 @@ curl -X POST \
   https://datagems-dev.scayle.es/dmm/api/v1/dataset/register \
   | python -m json.tool
 ```
-Example payload: [tests/register/zoo.json](tests/register/zoo.json) (command path when running from `tests`: `register/zoo.json`).
+Example payload: [tests/register/zoo.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/register/zoo.json) (command path when running from `tests`: `register/zoo.json`).
 
 
 This registers a new dataset using the JSON payload. The API returns:
@@ -188,7 +188,7 @@ curl -X PUT \
   https://datagems-dev.scayle.es/dmm/api/v1/dataset/load \
   | python3 -m json.tool
 ```
-Example payload: [tests/load/zoo.json](tests/load/zoo.json) (command path when running from `tests`: `load/zoo.json`).
+Example payload: [tests/load/zoo.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/load/zoo.json) (command path when running from `tests`: `load/zoo.json`).
 
 The Dataset node's `archivedAt` must name a folder in `s3://scratchpad/` (files uploaded here) or `s3://dataset_staging/` (files collected by the onboarding), and its ID may hold only letters, digits, `-` and `_`; anything else gets `400`.
 
@@ -306,7 +306,7 @@ curl -X PUT \
   https://datagems-dev.scayle.es/dmm/api/v1/dataset/update \
   | python3 -m json.tool
 ```
-Example payload: [tests/update/dataset_profile/zoo_light.json](tests/update/dataset_profile/zoo_light.json) (command path when running from `tests`: `update/dataset_profile/zoo_light.json`).
+Example payload: [tests/update/dataset_profile/zoo_light.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/update/dataset_profile/zoo_light.json) (command path when running from `tests`: `update/dataset_profile/zoo_light.json`).
 
 
 This updates the dataset with the light profile. The API returns:
@@ -448,7 +448,7 @@ curl -X PUT \
   https://datagems-dev.scayle.es/dmm/api/v1/dataset/update \
   | python3 -m json.tool
 ```
-Example payload: [tests/update/dataset_profile/zoo_heavy.json](tests/update/dataset_profile/zoo_heavy.json) (command path when running from `tests`: `update/dataset_profile/zoo_heavy.json`).
+Example payload: [tests/update/dataset_profile/zoo_heavy.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/update/dataset_profile/zoo_heavy.json) (command path when running from `tests`: `update/dataset_profile/zoo_heavy.json`).
 
 This updates the dataset with the heavy profile. The API returns:
 ```json
@@ -1016,7 +1016,7 @@ curl -X POST -H "Content-Type: application/json" \
 -H "Authorization: Bearer $TOKEN" \
 | python -m json.tool
 ```
-Example payload: [tests/query/query_db.json](tests/query/query_db.json) (command path when running from `tests`: `query/query_db.json`).
+Example payload: [tests/query/query_db.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/query/query_db.json) (command path when running from `tests`: `query/query_db.json`).
 
 
 This query retrieves data from two datasets and creates a new dataset from the output. The API returns:
@@ -1223,7 +1223,7 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/cross-dataset
 -H "Authorization: Bearer $TOKEN" \
 -F "file=@cross-dataset/cdd-search-ap-request.json" | python3 -m json.tool
 ```
-Example payload file: [tests/cross-dataset/cdd-search-ap-request.json](tests/cross-dataset/cdd-search-ap-request.json) (command path when running from `tests`: `cross-dataset/cdd-search-ap-request.json`).
+Example payload file: [tests/cross-dataset/cdd-search-ap-request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/cross-dataset/cdd-search-ap-request.json) (command path when running from `tests`: `cross-dataset/cdd-search-ap-request.json`).
 
 This endpoint forwards the JSON file to the `cross-dataset-discovery/search` endpoint, and store the AP logs. The API returns:
 ```json
@@ -1373,7 +1373,7 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/in-dataset-di
 -H "Authorization: Bearer $TOKEN" \
 -F "file=@in-dataset/request.json" | python3 -m json.tool
 ```
-Example payload file: [tests/in-dataset/request.json](tests/cross-dataset/cdd-search-ap-request.json) (command path when running from `tests`: `in-dataset/request.json`).
+Example payload file: [tests/in-dataset/request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/cross-dataset/cdd-search-ap-request.json) (command path when running from `tests`: `in-dataset/request.json`).
 
 This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, and store the AP log. The API returns:
 ```json
@@ -1458,7 +1458,7 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/in-dataset-di
 -H "Authorization: Bearer $TOKEN" \
 -F "file=@in-dataset/request.json" | python3 -m json.tool
 ```
-Example payload file: [tests/in-dataset/request.json](tests/cross-dataset/cdd-search-ap-request.json) (command path when running from `tests`: `in-dataset/request.json`).
+Example payload file: [tests/in-dataset/request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/cross-dataset/cdd-search-ap-request.json) (command path when running from `tests`: `in-dataset/request.json`).
 
 This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, and store the AP log. The API returns:
 ```json
@@ -1668,7 +1668,7 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/query-disambi
 -H "Authorization: Bearer $TOKEN" \
 -F "file=@query-disambiguation/query-disambiguation-request.json" | python3 -m json.tool
 ```
-Example payload file: [tests/query-disambiguation/query-disambiguation-request.json](tests/query-disambiguation/query-disambiguation-request.json) (command path when running from `tests`: `query-disambiguation/query-disambiguation-request.json`).
+Example payload file: [tests/query-disambiguation/query-disambiguation-request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/query-disambiguation/query-disambiguation-request.json) (command path when running from `tests`: `query-disambiguation/query-disambiguation-request.json`).
 
 This forwards the JSON file to the `query-disambiguation` endpoint, and store the AP log. The API returns:
 ```json
@@ -1752,7 +1752,7 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/dataset-recsy
 -H "Authorization: Bearer $TOKEN" \
 -F "file=@dataset-recommendation/dataset-recommender-request.json" | python3 -m json.tool
 ```
-Example payload file: [tests/dataset-recommendation/dataset-recommender-request.json](tests/dataset-recommendation/dataset-recommender-request.json) (command path when running from `tests`: `dataset-recommendation/dataset-recommender-request.json`).
+Example payload file: [tests/dataset-recommendation/dataset-recommender-request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/dataset-recommendation/dataset-recommender-request.json) (command path when running from `tests`: `dataset-recommendation/dataset-recommender-request.json`).
 
 This forwards the JSON file to the `/dataset-recsys/recommend` endpoint, and store the AP log. The API returns:
 ```json
@@ -1926,7 +1926,7 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/dataset-linki
 -F "file=@dataset-linking/dataset-linking.json" | python3 -m json.tool
 ```
 
-Example payload file: [tests/dataset-linking/dataset-linking.json](tests/dataset-linking/dataset-linking.json) (command path when running from `tests`: `dataset-linking/dataset-linking.json`).
+Example payload file: [tests/dataset-linking/dataset-linking.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/dataset-linking/dataset-linking.json) (command path when running from `tests`: `dataset-linking/dataset-linking.json`).
 
 This register the dataset-linking elements:
 

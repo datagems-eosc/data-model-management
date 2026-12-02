@@ -259,7 +259,7 @@ curl -X 'POST' \
   -H "Authorization: Bearer $TOKEN" \
   -F "file=@query-disambiguation/query-disambiguation-response.json" | python -m json.tool
 ```
-Example data file: [query-disambiguation/query-disambiguation-response.json](tests/query-disambiguation/query-disambiguation-response.json) (command path when running from `tests`: `query/query_db.json`).
+Example data file: [query-disambiguation/query-disambiguation-response.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/query-disambiguation/query-disambiguation-response.json) (command path when running from `tests`: `query/query_db.json`).
 
 When the AP is successfully loaded in Grafeo, the API returns :
 ```json

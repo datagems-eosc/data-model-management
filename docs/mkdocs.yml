@@ -9,8 +9,11 @@ nav:
     - Architecture: architecture.md
     - Security: security.md
     - Datastores: datastore.md
+    - Grafeo Versions: grafeo-versions.md
   - API:
     - Overview: api-overview.md
+    - Usage Examples: api-usage.md
+    - AP Log Examples: ap-logs.md
     - Status & Error Codes: error-codes.md
     - OpenAPI: openapi.md
   - Setup & Monitoring:
