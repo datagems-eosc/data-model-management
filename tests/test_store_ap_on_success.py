@@ -1,0 +1,165 @@
+"""The forwarding routes store an AP in Grafeo only after a successful call.
+
+Issue #68, and item 5 of #75. Grafeo and the called services are stubbed.
+"""
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
+
+import dmm_api.resources.security as security
+from dmm_api.main import app
+from dmm_api.resources import dataset
+
+TESTS = Path(__file__).parent
+TOKEN = {"Authorization": "Bearer token"}
+
+# Route, example request, example reply.
+FORWARDED = {
+    "cross-dataset discovery": (
+        "/api/v1/cross-dataset-discovery/search",
+        TESTS / "cross-dataset" / "cdd-search-ap-request.json",
+        TESTS / "cross-dataset" / "cdd-search-ap-response.json",
+    ),
+    "query disambiguation": (
+        "/api/v1/query-disambiguation",
+        TESTS / "query-disambiguation" / "query-disambiguation-request.json",
+        TESTS / "query-disambiguation" / "query-disambiguation-response.json",
+    ),
+    "recommendations": (
+        "/api/v1/dataset-recsys/recommend",
+        TESTS / "dataset-recommendation" / "dataset-recommender-request.json",
+        TESTS / "dataset-recommendation" / "dataset-recommender-response.json",
+    ),
+}
+TEXT2SQL = (
+    "/api/v1/in-dataset-discovery/text2sql",
+    TESTS / "in-dataset" / "text2sql" / "in-dataset-request.json",
+    TESTS / "in-dataset" / "text2sql" / "in-dataset-response.json",
+)
+
+
+def _load(path: Path) -> dict:
+    return json.loads(path.read_text())
+
+
+def _ap_id(ap: dict) -> str:
+    (node,) = [n for n in ap["nodes"] if "Analytical_Pattern" in n["labels"]]
+    return str(node["id"])
+
+
+@pytest.fixture
+def client():
+    app.dependency_overrides[security.require_app_scope] = lambda: {}
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def stored(monkeypatch):
+    """The id of each AP the route stores in Grafeo."""
+    ids = []
+    monkeypatch.setattr(
+        dataset,
+        "store_AP_in_grafeo",
+        lambda ap: ids.append(_ap_id(ap.model_dump(by_alias=True))),
+    )
+    return ids
+
+
+def _reply(monkeypatch, status_code, body):
+    async def post(self, url, **kwargs):
+        return httpx.Response(
+            status_code, json=body, request=httpx.Request("POST", url)
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+
+
+def _storage_failures(logs) -> list:
+    return [e for e in logs if "ap storage failed" in e["event"].lower()]
+
+
+@pytest.mark.parametrize("route", FORWARDED)
+@pytest.mark.parametrize("status_code", [403, 500])
+@pytest.mark.parametrize("with_ap", [False, True])
+def test_a_failed_call_stores_no_ap(
+    client, monkeypatch, stored, route, status_code, with_ap
+):
+    path, request, reply = FORWARDED[route]
+    body = {"error": "denied"}
+    if with_ap:
+        # A service that echoes the AP it was sent, along with its error.
+        body["ap"] = _load(request)["ap"]
+    _reply(monkeypatch, status_code, body)
+    with capture_logs() as logs:
+        response = client.post(path, json=_load(request), headers=TOKEN)
+
+    assert response.status_code == status_code
+    assert stored == []
+    assert _storage_failures(logs) == []
+
+
+@pytest.mark.parametrize("route", FORWARDED)
+def test_a_successful_reply_stores_its_ap(client, monkeypatch, stored, route):
+    path, request, reply = FORWARDED[route]
+    _reply(monkeypatch, 200, _load(reply))
+    response = client.post(path, json=_load(request), headers=TOKEN)
+
+    assert response.status_code == 200
+    assert stored == [_ap_id(_load(reply)["ap"])]
+
+
+@pytest.mark.parametrize("route", FORWARDED)
+def test_an_invalid_ap_in_a_successful_reply_is_logged_and_kept(
+    client, monkeypatch, stored, route
+):
+    path, request, reply = FORWARDED[route]
+    body = {"ap": {"nodes": "not a list"}, "metadata": {"n": 1}}
+    _reply(monkeypatch, 200, body)
+    with capture_logs() as logs:
+        response = client.post(path, json=_load(request), headers=TOKEN)
+
+    assert response.status_code == 200
+    assert response.json()["content"] == body
+    assert stored == []
+    (failure,) = _storage_failures(logs)
+    assert failure["log_level"] == "warning"
+
+
+@pytest.fixture
+def no_query(monkeypatch):
+    """In-dataset discovery runs the query it gets back; here it fails."""
+
+    async def fail(wrapped, token):
+        raise RuntimeError("no query in this test")
+
+    monkeypatch.setattr(dataset, "execute_query", fail)
+
+
+@pytest.mark.parametrize("status_code", [403, 500])
+def test_in_dataset_discovery_stores_nothing_when_the_call_fails(
+    client, monkeypatch, stored, no_query, status_code
+):
+    path, request, reply = TEXT2SQL
+    _reply(monkeypatch, status_code, {"error": "denied"})
+    response = client.post(path, json=_load(request), headers=TOKEN)
+
+    assert response.status_code == status_code
+    assert stored == []
+
+
+def test_in_dataset_discovery_stores_its_ap_after_a_successful_call(
+    client, monkeypatch, stored, no_query
+):
+    path, request, reply = TEXT2SQL
+    _reply(monkeypatch, 200, _load(reply))
+    response = client.post(path, json=_load(request), headers=TOKEN)
+
+    # The query step fails here, which the route reports as 207.
+    assert response.json()["code"] == 207
+    assert stored == [_ap_id(_load(request)["ap"])]

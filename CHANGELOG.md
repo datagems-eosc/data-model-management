@@ -16,6 +16,12 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   only paths that use two different relationships, so a version that lets
   one relationship fill both hops no longer fails the check, and the
   benchmark times the same paths on both versions (#103).
+- `POST /cross-dataset-discovery/search`, `/query-disambiguation`,
+  `/dataset-recsys/recommend` and `/in-dataset-discovery/text2sql` and
+  `/explore` store an AP in the AP log only once the called service has
+  answered with success, so a failed call no longer logs an analysis that
+  never ran. A successful reply whose AP is not valid is returned as
+  received, instead of being replaced by its raw text.
 
 ## [0.4.7] - 2026-11-27
 
