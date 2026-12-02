@@ -16,6 +16,10 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   only paths that use two different relationships, so a version that lets
   one relationship fill both hops no longer fails the check, and the
   benchmark times the same paths on both versions (#103).
+- `GET /aplog/search` with `startDate` or `endDate` finds the APs whose Task
+  started in the range, both ends included, instead of none. The dates must
+  be `YYYY-MM-DD`, otherwise the search answers 400. A Task whose
+  `startTime` does not begin with a date is never found by these filters.
 
 ## [0.4.7] - 2026-11-27
 

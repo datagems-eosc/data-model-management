@@ -93,7 +93,11 @@ The endpoint supports **two retrieval modes** depending on the filters used.
 Returned when **no deep filters** are provided, or when only these parameters are used:
 
 - userID: Filter by User id.
-- startDate/endDate: Filter by the AP date
+- startDate/endDate: Filter by the date the AP's Task started, both ends
+  included, each written `YYYY-MM-DD` (anything else answers 400). The date
+  is the first ten characters of the Task's `startTime`, as the client sent
+  it; a Task whose `startTime` does not begin with a date, or has none, is
+  never found by these filters.
 - limit: The number of returned AP logs, default is 20
 
 In this mode, each AP log contains only:
