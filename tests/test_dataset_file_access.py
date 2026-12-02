@@ -152,6 +152,56 @@ def test_a_second_statement_is_refused(mount):
 
 
 @pytest.fixture
+def named_select(mount):
+    (mount / "dataset" / "d1" / "y.csv").write_text("a,selected\n1,x\n3,y\n")
+    return "s3://dataset/d1/y.csv"
+
+
+# Issue #75, item 1: the word "select" in a name or a string is not a second
+# SELECT.
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        ("SELECT t.selected FROM {{arg1}} AS t ORDER BY t.a", [["x"], ["y"]]),
+        ("SELECT t.a FROM {{arg1}} AS t WHERE t.selected = 'y'", [[3]]),
+        ("SELECT 'select' AS w FROM {{arg1}} AS t WHERE t.a = 1", [["select"]]),
+    ],
+)
+def test_select_in_a_name_or_a_string_runs(named_select, query, rows):
+    assert mixed_query(query, content_url=named_select).values.tolist() == rows
+
+
+# The filter pushdown into each argument's view supports a single SELECT
+# scope only, so a query with a second SELECT is refused as before.
+@pytest.mark.parametrize(
+    ("query", "selects"),
+    [
+        (
+            "SELECT t.a FROM {{arg1}} AS t "
+            "WHERE t.a IN (SELECT u.a FROM {{arg1}} AS u)",
+            2,
+        ),
+        ("SELECT t.a FROM {{arg1}} AS t UNION SELECT t.a FROM {{arg1}} AS t", 2),
+        ("WITH s AS (SELECT t.a FROM {{arg1}} AS t) SELECT s.a FROM s", 2),
+        ("SELECT s.a FROM (SELECT t.a FROM {{arg1}} AS t) AS s", 2),
+        (
+            "SELECT t.a FROM {{arg1}} AS t WHERE t.a > "
+            "(SELECT MIN(u.a) FROM {{arg1}} AS u WHERE u.a IN "
+            "(SELECT v.a FROM {{arg1}} AS v))",
+            3,
+        ),
+    ],
+)
+def test_a_query_with_a_second_select_is_refused(named_select, query, selects):
+    with pytest.raises(dataset._QueryRefused) as refused:
+        mixed_query(query, content_url=named_select)
+    assert str(refused.value) == (
+        f"Query contains multiple SELECT statements ({selects}). "
+        "Only single SELECT queries are supported for mixed sources."
+    )
+
+
+@pytest.fixture
 def client():
     yield TestClient(app)
     app.dependency_overrides.clear()
