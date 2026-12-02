@@ -19,7 +19,8 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - `GET /aplog/search` with `startDate` or `endDate` finds the APs whose Task
   started in the range, both ends included, instead of none. The dates must
   be `YYYY-MM-DD`, otherwise the search answers 400. A Task whose
-  `startTime` does not begin with a date is never found by these filters.
+  `startTime` does not begin with a date is never found by these filters
+  (#105).
 
 ## [0.4.7] - 2026-11-27
 
