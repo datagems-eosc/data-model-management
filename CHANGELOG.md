@@ -15,7 +15,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   check fails. `data/two-hop-paths` and the benchmark's `two-hop` query count
   only paths that use two different relationships, so a version that lets
   one relationship fill both hops no longer fails the check, and the
-  benchmark times the same paths on both versions.
+  benchmark times the same paths on both versions (#103).
 
 ## [0.4.7] - 2026-11-27
 
