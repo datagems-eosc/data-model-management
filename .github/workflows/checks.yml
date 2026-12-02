@@ -36,3 +36,8 @@ jobs:
 
       - name: Run the tests
         run: make test
+
+      # Strict mode fails on a broken link. The publishing workflow runs the
+      # same build, but only when the docs are published.
+      - name: Build the docs strictly
+        run: make docs-test

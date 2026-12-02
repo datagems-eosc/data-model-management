@@ -6,12 +6,17 @@ the environment first, as the README describes under "Getting started".
 ## Making a change
 
 1. Branch from an up-to-date `main`.
-2. Before pushing, run the checks and the tests:
+2. Before pushing, run the checks, the tests and the documentation build:
 
    ```
    make check
    make test
+   make docs-test
    ```
+
+   CI runs the same three on every pull request. `make docs-test` builds the
+   documentation site in strict mode, so a broken link fails it; it builds
+   the API reference from the app, so a change to the routes can fail it too.
 
 3. Open a pull request against `main`. Every change reaches `main` through a
    pull request.
