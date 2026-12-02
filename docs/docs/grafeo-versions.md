@@ -7,7 +7,8 @@ change here can change what the API returns.
 
 Before a version change other than a patch, the deployment runs the upgrade
 check, `python -m dmm_api.tools.grafeo_upgrade_check`, on two test instances
-restored from one backup. Its module docstring says how.
+restored from one backup. The docstring of
+`dmm_api/tools/grafeo_upgrade_check.py` says how.
 
 ## 0.5.44 to 0.6.3 (`0.6.3-full`): in progress
 

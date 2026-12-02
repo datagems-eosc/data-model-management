@@ -1374,7 +1374,7 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/in-dataset-di
 -H "Authorization: Bearer $TOKEN" \
 -F "file=@in-dataset/request.json" | python3 -m json.tool
 ```
-Example payload file: [tests/in-dataset/request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/cross-dataset/cdd-search-ap-request.json) (command path when running from `tests`: `in-dataset/request.json`).
+Example payload file: [tests/in-dataset/request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/in-dataset/request.json) (command path when running from `tests`: `in-dataset/request.json`).
 
 This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, and store the AP log. The API returns:
 ```json
@@ -1459,7 +1459,7 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/in-dataset-di
 -H "Authorization: Bearer $TOKEN" \
 -F "file=@in-dataset/request.json" | python3 -m json.tool
 ```
-Example payload file: [tests/in-dataset/request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/cross-dataset/cdd-search-ap-request.json) (command path when running from `tests`: `in-dataset/request.json`).
+Example payload file: [tests/in-dataset/request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/in-dataset/request.json) (command path when running from `tests`: `in-dataset/request.json`).
 
 This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, and store the AP log. The API returns:
 ```json
