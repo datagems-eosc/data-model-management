@@ -9,8 +9,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Documentation version, such as v0.4.8"
+        description: "Release tag to republish, such as v0.4.8"
         required: true
+
+# Each run pushes to gh-pages; a second run waits for the first rather than
+# failing on a branch that moved under it.
+concurrency:
+  group: gh-pages
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -22,16 +28,33 @@ jobs:
     env:
       # Install exactly what uv.lock pins, as the image does.
       UV_FROZEN: "1"
+      # The Python the image runs, as in the checks workflow.
+      UV_PYTHON: "3.12"
+      VERSION: ${{ inputs.version || github.ref_name }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # The tag's own commit, also when started by hand from a branch.
+          ref: refs/tags/${{ inputs.version || github.ref_name }}
+          # Every tag, to tell whether this one is the newest.
+          fetch-depth: 0
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v6
         with:
           # The version pyproject.toml requires.
           version: "0.13.5"
+
+      # As the image workflow does: docs are published only for a release.
+      - name: Check the tag matches pyproject.toml
+        run: |
+          PROJECT_VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          if [ "$VERSION" != "v$PROJECT_VERSION" ]; then
+            echo "::error::Tag $VERSION does not match pyproject.toml version $PROJECT_VERSION"
+            exit 1
+          fi
 
       - name: Build the docs strictly
         run: make docs-test
@@ -44,9 +67,14 @@ jobs:
       - name: Fetch existing gh-pages branch
         run: git fetch origin gh-pages:gh-pages
 
+      # `latest` moves only to the newest release, so republishing an older
+      # one leaves it where it is.
       - name: Publish docs
-        env:
-          VERSION: ${{ github.event.inputs.version || github.ref_name }}
         run: |
-          uv run --group docs mike deploy --push --update-aliases "$VERSION" latest --config-file docs/mkdocs.yml
+          NEWEST=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          if [ "$VERSION" = "$NEWEST" ]; then
+            uv run --group docs mike deploy --push --update-aliases "$VERSION" latest --config-file docs/mkdocs.yml
+          else
+            uv run --group docs mike deploy --push "$VERSION" --config-file docs/mkdocs.yml
+          fi
           uv run --group docs mike set-default --push latest --config-file docs/mkdocs.yml

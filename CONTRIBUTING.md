@@ -114,8 +114,10 @@ each with its changelog entry. Versions follow semantic versioning,
    ```
 
 4. The tag also starts the documentation workflow, which publishes the site
-   under the version and as `latest`. If its run fails, start it again by
-   hand from the Actions tab, giving the tag as the version:
+   under the version, and as `latest` when it is the newest release. If its
+   run fails, start it again by hand from the Actions tab, giving the tag as
+   the version. It builds the tag's own commit, so it works for tags from
+   0.4.8 on; earlier ones cannot build their docs without a Grafeo token.
 
    ```
    https://github.com/datagems-eosc/data-model-management/actions/workflows/deploy-docs.yml
