@@ -21,7 +21,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   `/explore` store an AP in the AP log only once the called service has
   answered with success, so a failed call no longer logs an analysis that
   never ran. A successful reply whose AP is not valid is returned as
-  received, instead of being replaced by its raw text.
+  received, instead of being replaced by its raw text (#108).
 
 ## [0.4.7] - 2026-11-27
 
