@@ -19,7 +19,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - `POST /polyglot/query` over CSV files no longer refuses a query because a
   name or a string in it contains `select`, such as a column `selected`. A
   query with a second `SELECT` (a subquery, a `UNION` or a `WITH`) is still
-  refused with 422, as before.
+  refused with 422, as before (#106).
 
 ## [0.4.7] - 2026-11-27
 
