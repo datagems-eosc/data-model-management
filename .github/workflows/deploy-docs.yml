@@ -1,10 +1,15 @@
-name: Deploy Docs (On-Demand)
+name: Deploy Docs
 
+# Each release tag publishes its version of the docs. Starting it by hand
+# republishes a version, for instance after a failed run.
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Documentation Version"
+        description: "Documentation version, such as v0.4.8"
         required: true
 
 jobs:
@@ -41,7 +46,7 @@ jobs:
 
       - name: Publish docs
         env:
-          VERSION: ${{ github.event.inputs.version }}
+          VERSION: ${{ github.event.inputs.version || github.ref_name }}
         run: |
           uv run --group docs mike deploy --push --update-aliases "$VERSION" latest --config-file docs/mkdocs.yml
           uv run --group docs mike set-default --push latest --config-file docs/mkdocs.yml

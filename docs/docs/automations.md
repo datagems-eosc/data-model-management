@@ -6,7 +6,7 @@ The [image workflow](https://github.com/datagems-eosc/data-model-management/blob
 
 ## Documentation
 
-The [documentation workflow](https://github.com/datagems-eosc/data-model-management/blob/main/.github/workflows/deploy-docs-on-demand.yml) builds this site with [Material for MkDocs](https://squidfunk.github.io/mkdocs-material/), failing on any warning, and publishes it to GitHub Pages with [mike](https://github.com/jimporter/mike) under the version given when it is started, and as `latest`. It is started by hand. The [OpenAPI Reference](openapi.md) is generated from the code at each build.
+The [documentation workflow](https://github.com/datagems-eosc/data-model-management/blob/main/.github/workflows/deploy-docs.yml) builds this site with [Material for MkDocs](https://squidfunk.github.io/mkdocs-material/), failing on any warning, and publishes it to GitHub Pages with [mike](https://github.com/jimporter/mike) as `latest` and under the version. It runs when a tag `vX.Y.Z` is pushed, publishing that version; started by hand, it publishes the version it is given. The [checks workflow](https://github.com/datagems-eosc/data-model-management/blob/main/.github/workflows/checks.yml) runs the same build on every pull request. The [OpenAPI Reference](openapi.md) is generated from the code at each build.
 
 ## Checks before a commit
 

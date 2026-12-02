@@ -113,6 +113,14 @@ each with its changelog entry. Versions follow semantic versioning,
    https://github.com/datagems-eosc/data-model-management/actions/workflows/docker-image.yml
    ```
 
+4. The tag also starts the documentation workflow, which publishes the site
+   under the version and as `latest`. If its run fails, start it again by
+   hand from the Actions tab, giving the tag as the version:
+
+   ```
+   https://github.com/datagems-eosc/data-model-management/actions/workflows/deploy-docs.yml
+   ```
+
 The workflow builds only from a tag that is `v` followed by the version in
 `pyproject.toml`: it refuses a tag on a commit with a different version, and a
 tag without the `v` starts no build at all. `make release` gets both right.
