@@ -167,7 +167,8 @@ This registers a new dataset using the JSON payload. The API returns:
             }
         ]
     }
-}```
+}
+```
 
 The response includes the dataset ID and the analytical pattern graph structure showing the registration process.
 

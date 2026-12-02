@@ -52,6 +52,10 @@ plugins:
   - neoteroi.mkdocsoad:
       use_pymdownx: true
 
+# A link to a missing heading fails the strict build, as a missing page does.
+validation:
+  anchors: warn
+
 markdown_extensions:
   - pymdownx.details
   - pymdownx.superfences
