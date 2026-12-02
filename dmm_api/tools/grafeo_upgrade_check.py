@@ -66,6 +66,11 @@ _INTERNAL_KEYS = frozenset({"_id", "_source", "_target"})
 # copies of the same test data.
 _WRITE_TIME_KEYS = frozenset({"created_at", "updated_at"})
 
+# Two-hop paths through two different relationships. Some versions let one
+# relationship fill both r1 and r2, so each self-loop adds a path; asking for
+# distinct ones counts the same paths on every version.
+_TWO_HOPS = "MATCH (a)-[r1]->(b)-[r2]->(c) WHERE r1 <> r2"
+
 _MAX_DIFFERENCES = 5
 _MAX_DETAIL_CHARS = 300
 _AP_BATCH = 100
@@ -470,8 +475,8 @@ def snapshot(instance: Instance) -> dict[str, list[str]]:
         "RETURN type(r) AS t, count(*) AS c ORDER BY t"
     )
     two_hops = instance.rows(
-        f"MATCH (a)-[r1]->(b)-[r2]->(c) WHERE {_not_test('a')} AND {_not_test('b')} "
-        f"AND {_not_test('c')} "
+        f"{_TWO_HOPS} AND {_not_test('a')} "
+        f"AND {_not_test('b')} AND {_not_test('c')} "
         "RETURN type(r1) AS first, type(r2) AS second, count(*) AS paths "
         "ORDER BY first, second"
     )
@@ -738,7 +743,11 @@ class Run:
     # Check 2, and 6 in phase after-restart
     def data(self) -> Iterable[Check]:
         checks = compare_snapshots("data", snapshot(self.old), snapshot(self.new))
-        self.same_data = all(check.ok for check in checks)
+        # Two copies of one backup hold the same nodes and relationships. The
+        # other data checks compare how each version answers queries over
+        # them, which can differ while the data does not.
+        dumps = {"data/nodes", "data/edges"}
+        self.same_data = all(check.ok for check in checks if check.name in dumps)
         yield from checks
 
     def service_reads(self, instance: Instance) -> dict[str, list[str]]:
@@ -1147,7 +1156,7 @@ class Run:
                 i.rows("MATCH (a)-[r]->(b) RETURN a.id, r, b.id"),
             ),
             "two-hop": lambda i: i.rows(
-                "MATCH (a)-[r1]->(b)-[r2]->(c) RETURN type(r1), type(r2), count(*)"
+                f"{_TWO_HOPS} RETURN type(r1), type(r2), count(*)"
             ),
             "ap-store": store,
         }
