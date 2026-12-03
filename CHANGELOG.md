@@ -16,6 +16,10 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   only paths that use two different relationships, so a version that lets
   one relationship fill both hops no longer fails the check, and the
   benchmark times the same paths on both versions (#103).
+- `POST /polyglot/query` over CSV files no longer refuses a query because a
+  name or a string in it contains `select`, such as a column `selected`. A
+  query with a second `SELECT` (a subquery, a `UNION` or a `WITH`) is still
+  refused with 422, as before (#106).
 - `GET /aplog/search` with `startDate` or `endDate` finds the APs whose Task
   started in the range, both ends included, instead of none. The dates must
   be `YYYY-MM-DD`, otherwise the search answers 400. A Task whose

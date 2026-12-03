@@ -3,8 +3,8 @@
 The API pods append to one file per pod and UTC day under `LOGS_DIR`, a disk
 claim. Once a week has ended, this merges every pod's files for that week into
 one gzip file under `LOG_ARCHIVE_DIR` on the S3 mount, in timestamp order,
-reads it back to check it, and deletes the files. `LOGGING.md` describes the
-layout and the CronJob.
+reads it back to check it, and deletes the files. `docs/docs/logging.md`
+describes the layout and the CronJob.
 
 Run as `python -m dmm_api.tools.log_archive`; it exits with 1 if any week
 failed.

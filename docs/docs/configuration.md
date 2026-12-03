@@ -8,4 +8,4 @@ The repository's README lists every variable:
 - [the variables without defaults](https://github.com/datagems-eosc/data-model-management/blob/main/README.md#required-environment-variables-no-defaults), needed only by the endpoints they name, including the PostgreSQL reader account;
 - [the optional variables](https://github.com/datagems-eosc/data-model-management/blob/main/README.md#optional-environment-variables), with their defaults.
 
-[LOGGING.md](https://github.com/datagems-eosc/data-model-management/blob/main/LOGGING.md#settings) lists the logging variables.
+[Logging](logging.md#settings) lists the logging variables.

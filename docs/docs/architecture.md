@@ -4,7 +4,7 @@ The service is a [FastAPI](https://fastapi.tiangolo.com/) application, run by uv
 
 ## Analytical Patterns
 
-Most requests and responses are Analytical Patterns (APs): JSON documents that describe an operation on datasets and, once it has run, carry its result. The API parses an incoming AP, runs it or forwards it to the service that runs it, and stores the resulting AP. [AP_LOGS.md](https://github.com/datagems-eosc/data-model-management/blob/main/AP_LOGS.md) shows how stored APs are read and searched.
+Most requests and responses are Analytical Patterns (APs): JSON documents that describe an operation on datasets and, once it has run, carry its result. The API parses an incoming AP, runs it or forwards it to the service that runs it, and stores the resulting AP. [AP log examples](ap-logs.md) shows how stored APs are read and searched.
 
 ## What it works with
 
