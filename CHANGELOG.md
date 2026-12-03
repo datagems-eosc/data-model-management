@@ -25,6 +25,12 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   be `YYYY-MM-DD`, otherwise the search answers 400. A Task whose
   `startTime` does not begin with a date is never found by these filters
   (#105).
+- `POST /cross-dataset-discovery/search`, `/query-disambiguation`,
+  `/dataset-recsys/recommend` and `/in-dataset-discovery/text2sql` and
+  `/explore` store an AP in the AP log only once the called service has
+  answered with success, so a failed call no longer logs an analysis that
+  never ran. A successful reply whose AP is not valid is returned as
+  received, instead of being replaced by its raw text (#108).
 
 ## [0.4.7] - 2026-11-27
 

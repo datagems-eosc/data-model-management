@@ -47,7 +47,7 @@ from fastapi import (
     Depends,
 )
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from typing import Dict, Any, List, Literal, Optional
 
 import dmm_api.resources.security as security
@@ -1716,6 +1716,29 @@ async def update_dataset(
     )
 
 
+def _store_reply_ap(
+    service_name: str, response: httpx.Response, reply: Any
+) -> APRequest | None:
+    """Store the AP of a called service's successful reply in Grafeo.
+
+    The AP log records analyses that ran, so a failed call, or a reply without
+    an AP, stores nothing. Returns the reply's AP once validated, even if
+    storing it failed, or None.
+    """
+    if not response.is_success or not isinstance(reply, dict) or "ap" not in reply:
+        return None
+    try:
+        ap = APRequest.model_validate(reply["ap"])
+    except ValidationError as e:
+        logger.warning("AP storage failed", service=service_name, error=str(e))
+        return None
+    try:
+        store_AP_in_grafeo(ap)
+    except Exception as e:
+        logger.warning("AP storage failed", service=service_name, error=str(e))
+    return ap
+
+
 @router.post(
     "/cross-dataset-discovery/search", response_model=APResponseSuccessEnvelope
 )
@@ -1793,18 +1816,14 @@ async def execute_and_store(
 
     try:
         response_payload = response.json()
-        ap_obj = APRequest.model_validate(response_payload.get("ap", {}))
-        response_payload["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
-        ## AP storage in Grafeo
-        try:
-            store_AP_in_grafeo(ap_obj)
-        except Exception as e:
-            logger.info(f"[{service['name']}] AP Storage failed: {e}")
     except ValueError:
         response_payload = {
             "status_code": response.status_code,
             "content": response.text,
         }
+    ap_obj = _store_reply_ap(service["name"], response, response_payload)
+    if ap_obj is not None:
+        response_payload["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
 
     # If response is not successful, raise an error with context-aware messages
     if response.status_code >= 400:
@@ -1920,18 +1939,14 @@ async def execute_and_store_query_disambiguation(
 
     try:
         response_payload = response.json()
-        ap_obj = APRequest.model_validate(response_payload.get("ap", {}))
-        response_payload["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
-        ## AP storage in Grafeo
-        try:
-            store_AP_in_grafeo(ap_obj)
-        except Exception as e:
-            logger.info(f"[{service['name']}] AP Storage failed: {e}")
     except ValueError:
         response_payload = {
             "status_code": response.status_code,
             "content": response.text,
         }
+    ap_obj = _store_reply_ap(service["name"], response, response_payload)
+    if ap_obj is not None:
+        response_payload["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
 
     # If response is not successful, raise an error with context-aware messages
     if response.status_code >= 400:
@@ -2046,16 +2061,12 @@ async def execute_and_store_dataset_recommendations(
 
     try:
         response_payload = response.json()
-        ## AP storage in Grafeo
-        try:
-            store_AP_in_grafeo(APRequest.model_validate(response_payload.get("ap", {})))
-        except Exception as e:
-            logger.warning("AP storage failed", service=service["name"], error=str(e))
     except ValueError:
         response_payload = {
             "status_code": response.status_code,
             "content": response.text,
         }
+    _store_reply_ap(service["name"], response, response_payload)
 
     # If response is not successful, raise an error with context-aware messages
     if response.status_code >= 400:
@@ -2775,11 +2786,6 @@ async def execute_and_store_idd(
     else:
         payload_data = {"ap": normalized_ap}
 
-    try:
-        store_AP_in_grafeo(ap)
-    except Exception as e:
-        logger.warning("AP storage failed", service=service["name"], error=str(e))
-
     async with httpx.AsyncClient(
         timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
     ) as client:
@@ -2829,6 +2835,13 @@ async def execute_and_store_idd(
             ).model_dump(exclude_none=True),
         )
     else:
+        # Stored only now that the service has answered, so the AP log holds
+        # no analysis that never ran.
+        try:
+            store_AP_in_grafeo(ap)
+        except Exception as e:
+            logger.warning("AP storage failed", service=service["name"], error=str(e))
+
         ## Query execution
         try:
             executed_ap, upload_path = await execute_query(
