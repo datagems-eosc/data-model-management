@@ -9,15 +9,15 @@ You can interact with it using curl commands, going into the `tests` folder:
 cd tests
 ```
 
-> Prerequisite: all steps below require a valid access token. Complete [0) Access Token Setup](#auth-test-bearer-token-required) before running any command.
+> Prerequisite: all steps below require a valid access token. Complete [0) Access Token Setup](api-usage.md#auth-test-bearer-token-required) before running any command.
 
 ## Table of Contents
 
 
-- [1) Get an AP](#1-get-an-AP)
-- [2) Search an AP](#2-search-an-AP)
-- [3) Store an AP](#3-store-an-AP)
-- [4) Delete an AP](#4-delete-an-AP)
+- [1) Get an AP](#1-get-an-ap)
+- [2) Search an AP](#2-search-an-ap)
+- [3) Store an AP](#3-store-an-ap)
+- [4) Delete an AP](#4-delete-an-ap)
 ## 1) Get an AP
 
 You can retrieve an AP that are stored in Grafeo by its id.
@@ -259,7 +259,7 @@ curl -X 'POST' \
   -H "Authorization: Bearer $TOKEN" \
   -F "file=@query-disambiguation/query-disambiguation-response.json" | python -m json.tool
 ```
-Example data file: [query-disambiguation/query-disambiguation-response.json](tests/query-disambiguation/query-disambiguation-response.json) (command path when running from `tests`: `query/query_db.json`).
+Example data file: [query-disambiguation/query-disambiguation-response.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/query-disambiguation/query-disambiguation-response.json) (command path when running from `tests`: `query-disambiguation/query-disambiguation-response.json`).
 
 When the AP is successfully loaded in Grafeo, the API returns :
 ```json

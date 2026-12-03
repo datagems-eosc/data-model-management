@@ -4,7 +4,7 @@ stdout goes to the platform's log pipeline, which keeps it for a short time
 only. So every entry is also appended to one file per pod and UTC day under
 `LOGS_DIR`, a volume that outlives the pod, and a weekly job
 (`dmm_api.tools.log_archive`) moves each finished week to S3 as one gzip file.
-`LOGGING.md` describes the files and the entry format.
+`docs/docs/logging.md` describes the files and the entry format.
 """
 
 import json
