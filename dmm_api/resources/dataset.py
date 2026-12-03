@@ -3086,6 +3086,11 @@ async def search_APs(
         )
     if endDate and len(endDate) > 1:
         raise HTTPException(status_code=400, detail="Only one endDate value is allowed")
+    for name, values in (("startDate", startDate), ("endDate", endDate)):
+        if values and not _is_date(values[0]):
+            raise HTTPException(
+                status_code=400, detail=f"{name} must be a date, YYYY-MM-DD"
+            )
     if operator:
         allowed = [e.value for e in OPERATOR_LABELS]
 
@@ -3163,6 +3168,17 @@ async def search_APs(
     # return Grafeo_to_AP(result)
 
 
+def _is_date(value: str) -> bool:
+    """Whether value is a calendar date written YYYY-MM-DD."""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def get_aps(
     userId: Optional[List[str]] = None,
     startDate: Optional[List[str]] = None,
@@ -3184,10 +3200,16 @@ def get_aps(
     cypher = """ MATCH (u:User)-[:request]->(t:Task)-[:is_accomplished_by]->(ap:Analytical_Pattern) """
     if userId:
         where_clauses.append("u.id IN [" + ", ".join(repr(x) for x in userId) + "]")
+    # A Task's startTime is the string the client sent, in whatever format, and
+    # Grafeo compares a string with date() as null. So the filters compare
+    # the date part as text, both ends included, of startTimes that begin
+    # with a date; the dates are checked by search_APs.
+    if startDate or endDate:
+        where_clauses.append("t.startTime =~ '[0-9]{4}-[0-9]{2}-[0-9]{2}.*'")
     if startDate:
-        where_clauses.append(f"t.startTime >= date('{startDate[0]}')")
+        where_clauses.append(f"substring(t.startTime, 0, 10) >= '{startDate[0]}'")
     if endDate:
-        where_clauses.append(f"t.startTime <= date('{endDate[0]}')")
+        where_clauses.append(f"substring(t.startTime, 0, 10) <= '{endDate[0]}'")
     if operator:
         extended_query.append(f"""
             MATCH (ap)-[:consist_of]->(op:Operator)

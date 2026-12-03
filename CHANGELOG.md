@@ -20,6 +20,11 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   name or a string in it contains `select`, such as a column `selected`. A
   query with a second `SELECT` (a subquery, a `UNION` or a `WITH`) is still
   refused with 422, as before (#106).
+- `GET /aplog/search` with `startDate` or `endDate` finds the APs whose Task
+  started in the range, both ends included, instead of none. The dates must
+  be `YYYY-MM-DD`, otherwise the search answers 400. A Task whose
+  `startTime` does not begin with a date is never found by these filters
+  (#105).
 - `POST /cross-dataset-discovery/search`, `/query-disambiguation`,
   `/dataset-recsys/recommend` and `/in-dataset-discovery/text2sql` and
   `/explore` store an AP in the AP log only once the called service has
