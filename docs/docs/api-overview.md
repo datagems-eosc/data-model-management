@@ -21,4 +21,4 @@ All endpoints are under `/api/v1`. The [OpenAPI Reference](openapi.md) lists the
 
 ## Examples
 
-[API_USAGE.md](https://github.com/datagems-eosc/data-model-management/blob/main/API_USAGE.md) has curl examples for the endpoints, including how to get a token, and [AP_LOGS.md](https://github.com/datagems-eosc/data-model-management/blob/main/AP_LOGS.md) for the AP log endpoints.
+[API usage examples](api-usage.md) has curl examples for the endpoints, including how to get a token, and [AP log examples](ap-logs.md) for the AP log endpoints.

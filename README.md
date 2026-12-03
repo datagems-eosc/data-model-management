@@ -73,9 +73,9 @@ You can interact with it using curl commands, going into the `tests` folder:
 cd tests
 ```
 
-For full request/response walkthroughs, see [API_USAGE.md](API_USAGE.md).
+For full request/response walkthroughs, see [the API usage examples](docs/docs/api-usage.md).
 
-To find a request in the logs, and for the log format, see [LOGGING.md](LOGGING.md).
+To find a request in the logs, and for the log format, see [Logging](docs/docs/logging.md).
 
 Example assets are organized under:
 - `tests/register`, `tests/load`, `tests/update`;
@@ -182,7 +182,7 @@ The following environment variables are read by the API **without defaults**.
 | `MAX_UPLOAD_MB` | `64` | The largest request body and uploaded file accepted, in MB |
 | `ROOT_PATH` | empty | The path prefix when the API is served behind a proxy |
 
-The logging variables are in [LOGGING.md](LOGGING.md#settings).
+The logging variables are in [Logging](docs/docs/logging.md#settings).
 
 #### Secrets with Vault (Kubernetes)
 

@@ -2200,6 +2200,27 @@ def _require_one_query(sql: str) -> None:
         )
 
 
+def _refuse_a_second_select(sql: str) -> None:
+    """Refuse a query holding more than one SELECT: a subquery, UNION or WITH.
+
+    write_views_minimal_extraction pushes each alias's filters into the view
+    of the argument it reads, which holds only within a single SELECT scope:
+    with a second one, an alias can be read twice or name two arguments, and
+    the query silently loses rows. The SELECTs are counted in the parsed
+    query, so the word in a name or a string does not count.
+    """
+    try:
+        statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
+    except SqlglotError as e:
+        raise _QueryRefused(f"Query could not be parsed: {e}") from e
+    count = sum(len(list(s.find_all(exp.Select))) for s in statements)
+    if count > 1:
+        raise _QueryRefused(
+            f"Query contains multiple SELECT statements ({count}). "
+            "Only single SELECT queries are supported for mixed sources."
+        )
+
+
 def _postgres_db_name(name: str) -> str:
     """A PostgreSQL database name, checked before it goes into DuckDB SQL."""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name or ""):
@@ -2224,14 +2245,6 @@ def _restrict_to_datasets(con: duckdb.DuckDBPyConnection) -> None:
 
 def execute_query_mixed(query_builder):
     """Execute query with mixed CSV and PostgreSQL sources via DuckDB"""
-    query = query_builder.get("query", "")
-    count = query.lower().count("select")
-    if count > 1:
-        raise _QueryRefused(
-            f"Query contains multiple SELECT statements ({count}). "
-            "Only single SELECT queries are supported for mixed sources."
-        )
-
     try:
         con = duckdb.connect(database=":memory:", config=DUCKDB_CONFIG)
         db_connections = []
@@ -2263,6 +2276,7 @@ def execute_query_mixed(query_builder):
                 )
 
         processed_query = query_rewriting_views(query_builder["query"], view_map)
+        _refuse_a_second_select(processed_query)
         args_map = extract_alias(processed_query, query_builder["args_map"])
         args_map, query_executable = write_views_minimal_extraction(
             processed_query, args_map

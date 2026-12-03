@@ -1,0 +1,80 @@
+name: Deploy Docs
+
+# Each release tag publishes its version of the docs. Starting it by hand
+# republishes a version, for instance after a failed run.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag to republish, such as v0.4.8"
+        required: true
+
+# Each run pushes to gh-pages; a second run waits for the first rather than
+# failing on a branch that moved under it.
+concurrency:
+  group: gh-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    env:
+      # Install exactly what uv.lock pins, as the image does.
+      UV_FROZEN: "1"
+      # The Python the image runs, as in the checks workflow.
+      UV_PYTHON: "3.12"
+      VERSION: ${{ inputs.version || github.ref_name }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The tag's own commit, also when started by hand from a branch.
+          ref: refs/tags/${{ inputs.version || github.ref_name }}
+          # Every tag, to tell whether this one is the newest.
+          fetch-depth: 0
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          # The version pyproject.toml requires.
+          version: "0.13.5"
+
+      # As the image workflow does: docs are published only for a release.
+      - name: Check the tag matches pyproject.toml
+        run: |
+          PROJECT_VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          if [ "$VERSION" != "v$PROJECT_VERSION" ]; then
+            echo "::error::Tag $VERSION does not match pyproject.toml version $PROJECT_VERSION"
+            exit 1
+          fi
+
+      - name: Build the docs strictly
+        run: make docs-test
+
+      - name: Configure git
+        run: |
+          git config user.name "datagems-ci[bot]"
+          git config user.email "datagems-ci[bot]@datagems.eu"
+
+      - name: Fetch existing gh-pages branch
+        run: git fetch origin gh-pages:gh-pages
+
+      # `latest` moves only to the newest release, so republishing an older
+      # one leaves it where it is.
+      - name: Publish docs
+        run: |
+          NEWEST=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          if [ "$VERSION" = "$NEWEST" ]; then
+            uv run --group docs mike deploy --push --update-aliases "$VERSION" latest --config-file docs/mkdocs.yml
+          else
+            uv run --group docs mike deploy --push "$VERSION" --config-file docs/mkdocs.yml
+          fi
+          uv run --group docs mike set-default --push latest --config-file docs/mkdocs.yml
