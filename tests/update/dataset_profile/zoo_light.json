@@ -34,14 +34,28 @@
         "labels": [
           "distribution"
         ],
-        "to": "883b5c9b-408a-4dd8-8619-e34e664b9920"
+        "to": "883b5c9b-408a-4dd8-8619-e34e664b9920",
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
       },
       {
         "from": "c893daaf-680f-4947-88e5-03fd61900795",
         "labels": [
           "distribution"
         ],
-        "to": "f5234567-890a-bcde-f012-3456789abcde"
+        "to": "f5234567-890a-bcde-f012-3456789abcde",
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
       }
     ],
     "nodes": [
@@ -51,11 +65,11 @@
           "Analytical_Pattern"
         ],
         "properties": {
-          "description": "Analytical Pattern to update a dataset",
-          "name": "Update Dataset AP",
-          "process": "update",
-          "publishedDate": "2025-12-09",
-          "startTime": "10:00:00"
+          "Description": "Analytical Pattern to update a dataset",
+          "Name": "Update Dataset AP",
+          "Process": "update",
+          "PublishedDate": "09-12-2025",
+          "StartTime": "10:00:00"
         }
       },
       {
@@ -64,19 +78,53 @@
           "DataModelManagement_Operator"
         ],
         "properties": {
+          "Description": "An operator to update a dataset into DataGEMS",
+          "Name": "Update Operator",
           "command": "update",
-          "description": "An operator to update a dataset into DataGEMS",
-          "name": "Update Operator",
-          "publishedDate": "2025-12-09",
-          "startTime": "10:00:00",
-          "step": 1
+          "PublishedDate": "09-12-2025",
+          "Software": {},
+          "StartTime": "10:00:00",
+          "Step": 1
         }
       },
       {
         "id": "c893daaf-680f-4947-88e5-03fd61900795",
         "labels": [
           "sc:Dataset"
-        ]
+        ],
+        "properties": {
+          "type": "sc:Dataset",
+          "name": "zoo_tierarten_2024",
+          "description": "Zoo animal species data",
+          "datePublished": "2024-12-09",
+          "version": "",
+          "license": "Public Domain",
+          "url": "",
+          "inLanguage": [
+            "de"
+          ],
+          "country": "CH",
+          "citeAs": "",
+          "conformsTo": "",
+          "headline": "Zoo animal species data from Zurich Zoo.",
+          "keywords": [
+            "zoo",
+            "animals",
+            "species"
+          ],
+          "fieldOfScience": [
+            "BIOLOGICAL SCIENCES"
+          ],
+          "status": "loaded",
+          "access": "",
+          "doi": "10.1234/zoo-dataset",
+          "uploadedBy": "ADMIN",
+          "archivedAt": "s3://dataset/c893daaf-680f-4947-88e5-03fd61900795",
+          "encodingFormat": [
+            "text/csv"
+          ],
+          "size": 3907043
+        }
       },
       {
         "id": "883b5c9b-408a-4dd8-8619-e34e664b9920",
@@ -86,13 +134,13 @@
           "cr:FileObject"
         ],
         "properties": {
-          "contentSize": "2407043 B",
-          "contentUrl": "s3://dataset/c893daaf-680f-4947-88e5-03fd61900795/zoo-2024.csv",
+          "type": "cr:FileObject",
+          "name": "zoo-2024.csv",
           "description": "",
           "encodingFormat": "text/csv",
-          "name": "zoo-2024.csv",
-          "sha256": "6df8c700f8c47533c567b7b3108f8f6ddf807474260bcb576f626b72107fa3ad",
-          "type": "cr:FileObject"
+          "contentUrl": "s3://dataset/c893daaf-680f-4947-88e5-03fd61900795/zoo-2024.csv",
+          "contentSize": "2407043 B",
+          "sha256": "6df8c700f8c47533c567b7b3108f8f6ddf807474260bcb576f626b72107fa3ad"
         }
       },
       {
@@ -103,20 +151,23 @@
           "cr:FileObject"
         ],
         "properties": {
-          "contentSize": "1500000 B",
-          "contentUrl": "s3://dataset/c893daaf-680f-4947-88e5-03fd61900795/zoo-metadata.csv",
+          "type": "cr:FileObject",
+          "name": "zoo-metadata.csv",
           "description": "",
           "encodingFormat": "text/csv",
-          "name": "zoo-metadata.csv",
-          "sha256": "7eg9d801g9d58644568c8c8c119g9g7eeg918585371ccd687g737d73208gb4be",
-          "type": "cr:FileObject"
+          "contentUrl": "s3://dataset/c893daaf-680f-4947-88e5-03fd61900795/zoo-metadata.csv",
+          "contentSize": "1500000 B",
+          "sha256": "5490eb425fbd06c040d121fedd5e009bea1fe721dba5a9ed91f6aac9588e1c04"
         }
       },
       {
         "id": "38b5aafb-184d-4b1e-9e9e-5541afca2c96",
         "labels": [
           "User"
-        ]
+        ],
+        "properties": {
+          "UserId": "ADMIN"
+        }
       },
       {
         "id": "efb6e907-52ba-47c0-b1ca-fdbffd8616d6",
@@ -124,8 +175,8 @@
           "Task"
         ],
         "properties": {
-          "description": "Task to update a dataset",
-          "name": "Dataset Updating Task"
+          "Description": "Task to update a dataset",
+          "Name": "Dataset Updating Task"
         }
       }
     ]

@@ -1,0 +1,193 @@
+{
+  "ap": {
+    "nodes": [
+      {
+        "id": "0e16c82d-84e4-4c91-8e50-f404d7a445e5",
+        "labels": [
+          "Analytical_Pattern"
+        ],
+        "properties": {
+          "Description": "Analytical Pattern to update a dataset",
+          "Name": "Update Dataset AP",
+          "Process": "update",
+          "PublishedDate": "03-12-2026",
+          "StartTime": "11:19:26"
+        }
+      },
+      {
+        "id": "10b26d90-9e91-493b-b8ff-2470dccc8e36",
+        "labels": [
+          "DataModelManagement_Operator"
+        ],
+        "properties": {
+          "Description": "An operator to update a dataset into DataGEMS",
+          "Name": "Update Operator",
+          "command": "update",
+          "PublishedDate": "03-12-2026",
+          "Software": {},
+          "StartTime": "11:19:26",
+          "Step": 1
+        }
+      },
+      {
+        "id": "3b9b392e-0f18-473e-9b50-4425d63b38d2",
+        "labels": [
+          "User"
+        ],
+        "properties": {
+          "UserId": "ADMIN"
+        }
+      },
+      {
+        "id": "34f5f031-5c99-4288-aad8-2a6f55e72b88",
+        "labels": [
+          "Task"
+        ],
+        "properties": {
+          "Description": "Task to update a dataset",
+          "Name": "Dataset Updating Task"
+        }
+      },
+      {
+        "id": "4f3c2a10-0000-4000-8000-0000000000db",
+        "labels": [
+          "sc:Dataset"
+        ],
+        "properties": {
+          "type": "sc:Dataset",
+          "name": "DMM example: database only",
+          "description": "An example dataset for DMM's tests.",
+          "datePublished": "2025-01-01",
+          "version": "",
+          "license": "CC0 1.0",
+          "url": "",
+          "inLanguage": [
+            "en"
+          ],
+          "country": "GR",
+          "citeAs": "",
+          "conformsTo": "",
+          "headline": "DMM example",
+          "keywords": [
+            "test"
+          ],
+          "fieldOfScience": [
+            "EARTH SCIENCES"
+          ],
+          "status": "loaded",
+          "access": "",
+          "doi": "",
+          "uploadedBy": "ADMIN",
+          "archivedAt": "s3://dataset/4f3c2a10-0000-4000-8000-0000000000db",
+          "encodingFormat": [
+            "text/sql"
+          ]
+        }
+      },
+      {
+        "id": "569db5f9-d265-4ebb-b869-2f09da06462d",
+        "labels": [
+          "Data",
+          "RelationalDatabase",
+          "dg:DatabaseConnection"
+        ],
+        "properties": {
+          "type": "dg:DatabaseConnection",
+          "name": "ds_example",
+          "description": "",
+          "encodingFormat": "text/sql",
+          "contentUrl": "postgresql://localhost:5432/ds_example"
+        }
+      },
+      {
+        "id": "0fc79144-7dec-4836-9d66-3069866d5ddb",
+        "labels": [
+          "Data",
+          "Table",
+          "cr:FileObject"
+        ],
+        "properties": {
+          "type": "cr:FileObject",
+          "name": "readings",
+          "description": "",
+          "encodingFormat": "text/sql",
+          "contentUrl": "ds_example.public.readings",
+          "contentSize": "",
+          "sha256": ""
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "0e16c82d-84e4-4c91-8e50-f404d7a445e5",
+        "labels": [
+          "consist_of"
+        ],
+        "to": "10b26d90-9e91-493b-b8ff-2470dccc8e36"
+      },
+      {
+        "from": "4f3c2a10-0000-4000-8000-0000000000db",
+        "labels": [
+          "input"
+        ],
+        "to": "10b26d90-9e91-493b-b8ff-2470dccc8e36"
+      },
+      {
+        "from": "3b9b392e-0f18-473e-9b50-4425d63b38d2",
+        "labels": [
+          "request"
+        ],
+        "to": "34f5f031-5c99-4288-aad8-2a6f55e72b88"
+      },
+      {
+        "from": "34f5f031-5c99-4288-aad8-2a6f55e72b88",
+        "labels": [
+          "is_accomplished"
+        ],
+        "to": "0e16c82d-84e4-4c91-8e50-f404d7a445e5"
+      },
+      {
+        "from": "4f3c2a10-0000-4000-8000-0000000000db",
+        "to": "569db5f9-d265-4ebb-b869-2f09da06462d",
+        "labels": [
+          "distribution"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "4f3c2a10-0000-4000-8000-0000000000db",
+        "to": "0fc79144-7dec-4836-9d66-3069866d5ddb",
+        "labels": [
+          "distribution"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "0fc79144-7dec-4836-9d66-3069866d5ddb",
+        "to": "569db5f9-d265-4ebb-b869-2f09da06462d",
+        "labels": [
+          "containedIn"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      }
+    ]
+  }
+}
