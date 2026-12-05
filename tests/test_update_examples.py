@@ -1,0 +1,158 @@
+"""The profile update examples, sent through PUT /dataset/update.
+
+The examples under `tests/update/dataset_profile/` follow what the dataset
+profiler sends. These tests check what the route makes of them: which nodes
+and edges reach MoMa, that the dataset's `size` and `encodingFormat` arrive
+as the profiler wrote them, and when the dataset is marked ready.
+
+MoMa, Grafeo and the token check are stubbed. `conftest.py` loads `dev.env`,
+so a call that was not stubbed would reach the dev deployment: every other
+outgoing request fails the test instead.
+"""
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+import requests
+from fastapi.testclient import TestClient
+
+import dmm_api.resources.security as security
+from dmm_api.main import app
+from dmm_api.resources import dataset
+
+TOKEN = {"Authorization": "Bearer token"}
+UPDATE = "/api/v1/dataset/update"
+EXAMPLES = Path(__file__).parent / "update" / "dataset_profile"
+# The nodes that describe the request itself; everything else in a profile
+# AP describes the dataset.
+AP_LABELS = {"Analytical_Pattern", "DataModelManagement_Operator", "User", "Task"}
+
+
+def _load(name: str) -> dict:
+    return json.loads((EXAMPLES / name).read_text())
+
+
+def _dataset_node(nodes: list[dict]) -> dict:
+    (node,) = [n for n in nodes if "sc:Dataset" in n["labels"]]
+    return node
+
+
+def _edge_keys(edges: list[dict]) -> set[tuple]:
+    return {(e["from"], e["to"], tuple(e["labels"])) for e in edges}
+
+
+@pytest.fixture
+def client():
+    app.dependency_overrides[security.require_app_scope] = lambda: {}
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def services(monkeypatch):
+    """Answers MoMa's existence check, records the upsert and the owner link."""
+    calls = {"upserts": [], "owners": []}
+
+    async def get(self, url, params=None, **kwargs):
+        return httpx.Response(
+            200,
+            json={"datasets": [{"id": "found"}], "page": 1, "pageSize": 1, "total": 1},
+            request=httpx.Request("GET", url),
+        )
+
+    async def post(self, url, json=None, **kwargs):
+        calls["upserts"].append(json)
+        return httpx.Response(200, json={}, request=httpx.Request("POST", url))
+
+    async def unexpected_async(self, method_or_url, *args, **kwargs):
+        pytest.fail(f"unexpected outgoing request: {method_or_url}")
+
+    def unexpected_sync(self, method, url, *args, **kwargs):
+        pytest.fail(f"unexpected outgoing request: {method} {url}")
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    for name in ("put", "patch", "delete", "request"):
+        monkeypatch.setattr(httpx.AsyncClient, name, unexpected_async)
+    monkeypatch.setattr(requests.Session, "request", unexpected_sync)
+    monkeypatch.setattr(
+        dataset,
+        "add_dataset_user_connection",
+        lambda user_id, dataset_id: calls["owners"].append(dataset_id),
+    )
+    return calls
+
+
+@pytest.mark.parametrize(
+    "name, ready",
+    [
+        ("zoo_light.json", False),
+        ("zoo_heavy.json", True),
+        ("oasa_light.json", False),
+        ("database_light.json", False),
+        ("database_heavy.json", True),
+    ],
+)
+def test_an_example_reaches_moma_as_the_profiler_wrote_it(
+    client, services, name, ready
+):
+    example = _load(name)
+    sent_nodes = example["ap"]["nodes"]
+    sent_edges = example["ap"]["edges"]
+    data_ids = {n["id"] for n in sent_nodes if not AP_LABELS & set(n["labels"])}
+    sent_dataset = _dataset_node(sent_nodes)
+
+    response = client.put(UPDATE, json=example, headers=TOKEN)
+
+    assert response.status_code == 200, response.text
+    (upsert,) = services["upserts"]
+    assert {n["id"] for n in upsert["nodes"]} == data_ids
+    assert _edge_keys(upsert["edges"]) == {
+        key for key in _edge_keys(sent_edges) if {key[0], key[1]} <= data_ids
+    }
+
+    expected = dict(sent_dataset["properties"])
+    if ready:
+        expected["status"] = "ready"
+    assert _dataset_node(upsert["nodes"])["properties"] == expected
+    assert services["owners"] == ([sent_dataset["id"]] if ready else [])
+
+
+@pytest.mark.parametrize(
+    "name, size",
+    [
+        ("zoo_light.json", 3907043),
+        ("zoo_heavy.json", 3907043),
+        ("oasa_light.json", 2407043),
+        ("database_light.json", None),
+        ("database_heavy.json", None),
+    ],
+)
+def test_size_reaches_moma_as_an_integer_or_not_at_all(client, services, name, size):
+    response = client.put(UPDATE, json=_load(name), headers=TOKEN)
+
+    assert response.status_code == 200, response.text
+    properties = _dataset_node(services["upserts"][0]["nodes"])["properties"]
+    if size is None:
+        assert "size" not in properties
+    else:
+        assert type(properties["size"]) is int
+        assert properties["size"] == size
+
+
+@pytest.mark.parametrize(
+    "name, formats",
+    [
+        ("zoo_light.json", ["text/csv"]),
+        ("oasa_light.json", ["text/csv"]),
+        ("database_light.json", ["text/sql"]),
+    ],
+)
+def test_encoding_format_reaches_moma_as_a_list(client, services, name, formats):
+    response = client.put(UPDATE, json=_load(name), headers=TOKEN)
+
+    assert response.status_code == 200, response.text
+    properties = _dataset_node(services["upserts"][0]["nodes"])["properties"]
+    assert properties["encodingFormat"] == formats
