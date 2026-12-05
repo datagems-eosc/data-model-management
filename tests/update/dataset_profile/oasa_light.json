@@ -34,7 +34,14 @@
         "labels": [
           "distribution"
         ],
-        "to": "38d53b0e-c88f-4509-aeea-f9cfa189eab2"
+        "to": "38d53b0e-c88f-4509-aeea-f9cfa189eab2",
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
       }
     ],
     "nodes": [
@@ -44,11 +51,11 @@
           "Analytical_Pattern"
         ],
         "properties": {
-          "description": "Analytical Pattern to update a dataset",
-          "name": "Update Dataset AP",
-          "process": "update",
-          "publishedDate": "2025-06-30",
-          "startTime": "10:00:00"
+          "Description": "Analytical Pattern to update a dataset",
+          "Name": "Update Dataset AP",
+          "Process": "update",
+          "PublishedDate": "30-06-2025",
+          "StartTime": "10:00:00"
         }
       },
       {
@@ -57,19 +64,52 @@
           "DataModelManagement_Operator"
         ],
         "properties": {
+          "Description": "An operator to update a dataset into DataGEMS",
+          "Name": "Update Operator",
           "command": "update",
-          "description": "An operator to update a dataset into DataGEMS",
-          "name": "Update Operator",
-          "publishedDate": "2025-06-30",
-          "startTime": "10:00:00",
-          "step": 1
+          "PublishedDate": "30-06-2025",
+          "Software": {},
+          "StartTime": "10:00:00",
+          "Step": 1
         }
       },
       {
         "id": "056ff7ea-ac5a-4496-abc5-ad254ddf58fa",
         "labels": [
           "sc:Dataset"
-        ]
+        ],
+        "properties": {
+          "type": "sc:Dataset",
+          "name": "OASA Data",
+          "description": "Subway data",
+          "datePublished": "2025-05-24",
+          "version": "",
+          "license": "Public Domain",
+          "url": "",
+          "inLanguage": [
+            "el"
+          ],
+          "country": "PT",
+          "citeAs": "",
+          "conformsTo": "",
+          "headline": "Subway data.",
+          "keywords": [
+            "dev",
+            "keyword"
+          ],
+          "fieldOfScience": [
+            "CIVIL ENGINEERING"
+          ],
+          "status": "loaded",
+          "access": "",
+          "doi": "10.1234/oasa-dataset",
+          "uploadedBy": "ADMIN",
+          "archivedAt": "s3://dataset/056ff7ea-ac5a-4496-abc5-ad254ddf58fa",
+          "encodingFormat": [
+            "text/csv"
+          ],
+          "size": 2407043
+        }
       },
       {
         "id": "38d53b0e-c88f-4509-aeea-f9cfa189eab2",
@@ -79,20 +119,23 @@
           "cr:FileObject"
         ],
         "properties": {
-          "contentSize": "2407043 B",
-          "contentUrl": "s3://dataset/056ff7ea-ac5a-4496-abc5-ad254ddf58fa/weather_data_fr.csv",
+          "type": "cr:FileObject",
+          "name": "weather_data_fr.csv",
           "description": "",
           "encodingFormat": "text/csv",
-          "name": "weather_data_fr.csv",
-          "sha256": "6df8c700f8c47533c567b7b3108f8f6ddf807474260bcb576f626b72107fa3ad",
-          "type": "cr:FileObject"
+          "contentUrl": "s3://dataset/056ff7ea-ac5a-4496-abc5-ad254ddf58fa/weather_data_fr.csv",
+          "contentSize": "2407043 B",
+          "sha256": "6df8c700f8c47533c567b7b3108f8f6ddf807474260bcb576f626b72107fa3ad"
         }
       },
       {
         "id": "38b5aafb-184d-4b1e-9e9e-5541afca2c96",
         "labels": [
           "User"
-        ]
+        ],
+        "properties": {
+          "UserId": "ADMIN"
+        }
       },
       {
         "id": "efb6e907-52ba-47c0-b1ca-fdbffd8616d6",
@@ -100,8 +143,8 @@
           "Task"
         ],
         "properties": {
-          "description": "Task to update a dataset",
-          "name": "Dataset Updating Task"
+          "Description": "Task to update a dataset",
+          "Name": "Dataset Updating Task"
         }
       }
     ]
