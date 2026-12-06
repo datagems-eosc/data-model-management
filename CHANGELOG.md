@@ -16,7 +16,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   probe. Deployments can replace the TCP probe with these two; the readiness
   probe needs a `timeoutSeconds` of 5 or more. A successful health check
   leaves no `request finished` log entry, so the probes do not fill the
-  logs; a failed one is logged. No environment variable changes.
+  logs; a failed one is logged. No environment variable changes (#112).
 
 ## [0.4.8] - 2026-12-03
 
