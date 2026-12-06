@@ -31,7 +31,7 @@ logger = structlog.get_logger(__name__)
 
 # Short enough that a readiness probe gets its answer before its own timeout,
 # which it must set above this.
-GRAFEO_READY_TIMEOUT_SECONDS = 2.0
+GRAFEO_READY_TIMEOUT_SECONDS = 4.0
 
 
 @asynccontextmanager

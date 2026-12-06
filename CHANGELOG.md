@@ -12,9 +12,9 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - `GET /api/v1/health` answers `{"status": "ok", "version": "<version>"}`
   without a token, for a liveness probe and for reading the running version.
   `GET /api/v1/health/ready` answers 200 when Grafeo answers a query within
-  2 seconds and 503 otherwise, with which check failed, for a readiness
+  4 seconds and 503 otherwise, with which check failed, for a readiness
   probe. Deployments can replace the TCP probe with these two; the readiness
-  probe needs a `timeoutSeconds` of 3 or more. No environment variable
+  probe needs a `timeoutSeconds` of 5 or more. No environment variable
   changes.
 
 ## [0.4.8] - 2026-12-03

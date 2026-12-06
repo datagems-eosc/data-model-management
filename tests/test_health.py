@@ -78,7 +78,7 @@ def test_ready_when_grafeo_answers(client, monkeypatch):
     assert call["url"] == f"{GRAFEO}/cypher"
     assert call["json"] == {"query": "RETURN 1 AS ok"}
     assert call["headers"]["Authorization"] == "Bearer service-token"
-    assert call["timeout"] == httpx.Timeout(main.GRAFEO_READY_TIMEOUT_SECONDS)
+    assert call["timeout"] == httpx.Timeout(4.0)
 
 
 @pytest.mark.parametrize(

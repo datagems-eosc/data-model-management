@@ -17,7 +17,7 @@ The service is configured with environment variables only; see [Configuration](c
 Point the container's probes at the health routes, on port 5000 and without `ROOT_PATH`:
 
 - liveness: `GET /api/v1/health`;
-- readiness: `GET /api/v1/health/ready`, with `timeoutSeconds` of 3 or more, since its call to Grafeo may take up to 2 seconds.
+- readiness: `GET /api/v1/health/ready`, with `timeoutSeconds` of 5 or more, since its call to Grafeo may take up to 4 seconds.
 
 [Maintenance](maintenance.md#health) describes their answers.
 
