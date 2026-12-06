@@ -12,10 +12,13 @@ restored from one backup. The docstring of
 
 ## 0.5.44 to 0.6.3 (`0.6.3-full`): in progress
 
-Tested on dev from 2026-11-30, on a copy of dev's data. Phase `first` is to be
-rerun with the fixed check; phase `after-restart`, the benchmark and the date
-of the live upgrade are still to come. The local `docker-compose.yml` already
-runs `0.6.3-full`.
+Tested on dev on two test instances restored from the backup of 2026-11-30,
+with the upgrade check of v0.4.8: phase `first` passed on 2026-12-03 (all 26
+checks) and phase `after-restart` on 2026-12-04. The image tested, which the
+dev upgrade pins, is `grafeo/grafeo-server:0.6.3-full` at
+`sha256:3671d9c0c324ceec9c30899469002ff73f03b793304afa8c61648687a9a341e0`.
+The date of the live upgrade is still to come. The local `docker-compose.yml`
+already runs `0.6.3-full`.
 
 - **Paths.** In one `MATCH` pattern, 0.5.44 can use the same relationship
   for two of its positions; 0.6.3 never does. With these three
@@ -43,8 +46,9 @@ runs `0.6.3-full`.
   | `d, f, g` | yes | yes |
 
   With `WHERE r1 <> r2` both versions return the last two rows only.
-  On dev's data the query counted 955 paths on 0.5.44 and 774 on 0.6.3: each
-  of the 181 `distribution` self-loops adds one row on 0.5.44.
+  On dev's data, in the backup of 2026-11-30, the query counted 955 paths on
+  0.5.44 and 774 on 0.6.3: each of the 181 `distribution` self-loops adds one
+  row on 0.5.44.
 
   A pattern is affected where one relationship can match two of its
   positions: the same type, or none, on both, and a self-loop. An undirected
@@ -54,9 +58,9 @@ runs `0.6.3-full`.
 - **Auth at start.** 0.6.3-full does not start when it would listen on
   `0.0.0.0` without credentials. It needs `GRAFEO_AUTH_TOKEN` (or a user and
   password), a bind to `127.0.0.1`, or `GRAFEO_ALLOW_UNAUTHENTICATED=true`.
-  0.5.44 starts without any. With `GRAFEO_AUTH_TOKEN` set, it writes a token
-  store to `/data/tokens.json`; that requests without the token are refused
-  is checked in phase `after-restart`, still to run.
+  0.5.44 starts without any. With `GRAFEO_AUTH_TOKEN` set, 0.6.3 writes a token
+  store to `/data/tokens.json` and answers 401 to a request without the token
+  or with a wrong one, 200 with the right one.
 - **Files.** The first read-write start converts `data.grafeo` to the 0.6
   format and keeps the 0.5 files as `data.grafeo.pre-0.6`. Going back to 0.5
   after that needs a backup taken before the upgrade.
@@ -64,6 +68,25 @@ runs `0.6.3-full`.
   gRPC on 7688 are unchanged.
 - **Replies.** Replies to `POST /cypher` add `execution_time_ms` and
   `rows_scanned`.
+- **Transactions.** Grafeo's `/tx` API hides, rolls back and commits writes
+  on both versions. `/transaction/start`, which the service calls, answers
+  404 on both, so the service sends each write as its own `POST /cypher`,
+  without a transaction, on 0.6.3 as on 0.5.44.
 - **Unchanged on dev's data:** every node and relationship with its
-  properties, label and relationship type counts, `ORDER BY`, and every
-  service read the upgrade check runs.
+  properties, label and relationship type counts, `ORDER BY`, every service
+  read the upgrade check runs, the service's writes, and all of these after a
+  restart. With 8 readers and 2 writers for 60 s on 0.6.3: 314 reads, 8 AP
+  writes, no errors, and the data unchanged afterwards.
+- **Speed.** The upgrade check's benchmark, in ms over 30 runs each, both
+  instances limited to 1 CPU and 1 Gi on the dev cluster. Read the ratios,
+  not the times, as what to expect elsewhere.
+
+  | Operation | 0.5.44 median | 0.5.44 p95 | 0.6.3 median | 0.6.3 p95 | Median, 0.6.3 / 0.5.44 |
+  | - | - | - | - | - | - |
+  | `grafeo-test` | 1.8 | 2.1 | 1.8 | 2.0 | 1.03 |
+  | `aplogs` | 546.6 | 560.1 | 84.6 | 96.0 | 0.15 |
+  | `aplog-search` | 724.5 | 778.8 | 574.8 | 667.9 | 0.79 |
+  | `datasets-by-user` | 22.5 | 28.7 | 6.8 | 8.4 | 0.30 |
+  | `full-dump` | 2905.4 | 2987.1 | 2336.6 | 2394.0 | 0.80 |
+  | `two-hop` | 2347.0 | 2422.2 | 1311.6 | 1341.8 | 0.56 |
+  | `ap-store` | 4233.6 | 4328.0 | 355.6 | 398.8 | 0.08 |
