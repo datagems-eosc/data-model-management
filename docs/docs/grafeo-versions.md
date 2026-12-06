@@ -10,15 +10,22 @@ check, `python -m dmm_api.tools.grafeo_upgrade_check`, on two test instances
 restored from one backup. The docstring of
 `dmm_api/tools/grafeo_upgrade_check.py` says how.
 
-## 0.5.44 to 0.6.3 (`0.6.3-full`): in progress
+## 0.5.44 to 0.6.3 (`0.6.3-full`)
 
-Tested on dev on two test instances restored from the backup of 2026-11-30,
-with the upgrade check of v0.4.8: phase `first` passed on 2026-12-03 (all 26
-checks) and phase `after-restart` on 2026-12-04. The image tested, which the
-dev upgrade pins, is `grafeo/grafeo-server:0.6.3-full` at
-`sha256:3671d9c0c324ceec9c30899469002ff73f03b793304afa8c61648687a9a341e0`.
-The date of the live upgrade is still to come. The local `docker-compose.yml`
-already runs `0.6.3-full`.
+Live on dev since 2026-12-06. Grafeo was stopped shortly before 19:45 UTC,
+backed up, and started on 0.6.3 at 19:45:43 UTC, ready at 19:45:47 UTC: about
+two minutes without Grafeo, an estimate. The image is pinned by digest,
+`grafeo/grafeo-server@sha256:3671d9c0c324ceec9c30899469002ff73f03b793304afa8c61648687a9a341e0`
+(`datagems-eosc/data-model-management-deployment-dev`, PR #19, tag `v0.3.0`).
+After the start, `POST /cypher` answered 401 without the token and 200 with
+it, counting the same 85,728 nodes as the migration, and the service's
+`GET /api/v1/grafeo/test` answered; the service itself (v0.4.8) was not
+restarted. The local `docker-compose.yml` already runs `0.6.3-full`.
+
+Tested before, on dev, on two test instances restored from the backup of
+2026-11-30, with the upgrade check of v0.4.8, on the same image: phase
+`first` passed on 2026-12-03 (all 26 checks) and phase `after-restart` on
+2026-12-04.
 
 - **Paths.** In one `MATCH` pattern, 0.5.44 can use the same relationship
   for two of its positions; 0.6.3 never does. With these three
@@ -58,14 +65,17 @@ already runs `0.6.3-full`.
 - **Auth at start.** 0.6.3-full does not start when it would listen on
   `0.0.0.0` without credentials. It needs `GRAFEO_AUTH_TOKEN` (or a user and
   password), a bind to `127.0.0.1`, or `GRAFEO_ALLOW_UNAUTHENTICATED=true`.
-  0.5.44 starts without any. With `GRAFEO_AUTH_TOKEN` set, 0.6.3 writes a token
-  store to `/data/tokens.json` and answers 401 to a request without the token
-  or with a wrong one, 200 with the right one.
+  0.5.44 starts without any. With `GRAFEO_AUTH_TOKEN` set, 0.6.3 answers 401
+  to a request without the token or with a wrong one, 200 with the right one.
+  It also loads a token store from `/data/tokens.json`; on dev the store
+  holds no tokens, and `GRAFEO_AUTH_TOKEN` is enforced all the same.
 - **Files.** The first read-write start converts `data.grafeo` to the 0.6
   format and keeps the 0.5 files as `data.grafeo.pre-0.6`. Going back to 0.5
-  after that needs a backup taken before the upgrade.
+  after that needs a backup taken before the upgrade. On dev's live data the
+  conversion took about 0.2 s, for 85,728 nodes, 114,299 relationships, and
+  no named graphs, indexes or constraints.
 - **Ports.** Bolt is served on 7687 (0.5.44 serves none). HTTP on 7474 and
-  gRPC on 7688 are unchanged.
+  gRPC on 7688 are unchanged. All three listen on dev.
 - **Replies.** Replies to `POST /cypher` add `execution_time_ms` and
   `rows_scanned`.
 - **Transactions.** Grafeo's `/tx` API hides, rolls back and commits writes
