@@ -12,6 +12,15 @@ The DataGEMS team runs the service on the platform's Kubernetes cluster, from th
 
 The service is configured with environment variables only; see [Configuration](configuration.md).
 
+## Health checks
+
+Point the container's probes at the health routes, on port 5000 and without `ROOT_PATH`:
+
+- liveness: `GET /api/v1/health`;
+- readiness: `GET /api/v1/health/ready`, with `timeoutSeconds` of 3 or more, since its call to Grafeo may take up to 2 seconds.
+
+[Maintenance](maintenance.md#health) describes their answers.
+
 ## Dependencies
 
 The service needs the components described under [Architecture](architecture.md): MoMa, Grafeo, S3 storage and the AAI service at all times, and PostgreSQL and the other DataGEMS services for the endpoints that use them.
