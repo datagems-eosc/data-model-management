@@ -78,6 +78,8 @@ Every request ends with one entry whose `msg` is `request finished`, with
 | `client_error` | 400 to 499, except 424 | `warning` |
 | `server_error` | 500 and above, 424 (a service the API calls failed), or an unhandled exception | `error` |
 
+A successful call of `GET /api/v1/health` or `GET /api/v1/health/ready` leaves no summary entry: the deployment's probes call them every few seconds. A failed one is logged like any other request.
+
 An unhandled exception is logged first, at `error` with its traceback, and
 answered with `{"code": 500, "error": "Internal server error", "correlationId": "..."}`.
 

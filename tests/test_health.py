@@ -8,6 +8,7 @@ import httpx
 import pytest
 import requests
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 from dmm_api import main
 from dmm_api.config import APP_VERSION
@@ -124,3 +125,53 @@ def test_both_routes_are_in_the_openapi_document(client):
     assert {HEALTH, READY} <= set(paths)
     assert "security" not in paths[HEALTH]["get"]
     assert "security" not in paths[READY]["get"]
+
+
+def _summaries(logs) -> list:
+    return [e for e in logs if e["event"] == "request finished"]
+
+
+@pytest.mark.parametrize("root_path, path", [("", HEALTH), ("/dmm", "/dmm" + HEALTH)])
+def test_a_successful_liveness_check_leaves_no_request_summary(
+    client, monkeypatch, root_path, path
+):
+    # Dev sets ROOT_PATH=/dmm; a probe calls the pod without it, a client
+    # through the gateway may call with it.
+    monkeypatch.setattr(main.app, "root_path", root_path)
+    with capture_logs() as logs:
+        response = client.get(path)
+
+    assert response.status_code == 200
+    assert _summaries(logs) == []
+
+
+def test_a_successful_readiness_check_leaves_no_request_summary(client, monkeypatch):
+    _grafeo(monkeypatch, 200)
+    with capture_logs() as logs:
+        response = client.get(READY)
+
+    assert response.status_code == 200
+    assert _summaries(logs) == []
+
+
+def test_a_failed_readiness_check_is_logged(client, monkeypatch):
+    _grafeo(monkeypatch, httpx.ConnectError("connection refused"))
+    with capture_logs() as logs:
+        response = client.get(READY)
+
+    assert response.status_code == 503
+    (summary,) = _summaries(logs)
+    assert (summary["path"], summary["status_code"], summary["outcome"]) == (
+        READY,
+        503,
+        "server_error",
+    )
+
+
+def test_other_requests_still_leave_a_summary(client):
+    with capture_logs() as logs:
+        response = client.get("/api/v1")
+
+    assert response.status_code == 200
+    (summary,) = _summaries(logs)
+    assert (summary["path"], summary["outcome"]) == ("/api/v1", "success")

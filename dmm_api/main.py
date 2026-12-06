@@ -33,6 +33,12 @@ logger = structlog.get_logger(__name__)
 # which it must set above this.
 GRAFEO_READY_TIMEOUT_SECONDS = 4.0
 
+# Kubernetes probes call these every few seconds; a summary entry for each
+# successful call would bury the real requests in the logs. A failed call is
+# still logged. Matched as suffixes, so the path is the same with or without
+# the proxy's ROOT_PATH prefix.
+HEALTH_PATHS = ("/api/v1/health", "/api/v1/health/ready")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -89,14 +95,16 @@ async def log_request(request: Request, call_next):
             outcome, log = "client_error", logger.warning
         else:
             outcome, log = "success", logger.info
-        log(
-            "request finished",
-            method=request.method,
-            path=request.url.path,
-            status_code=status_code,
-            duration_ms=round((time.perf_counter() - started) * 1000, 1),
-            outcome=outcome,
-        )
+        path = request.url.path
+        if not (outcome == "success" and path.endswith(HEALTH_PATHS)):
+            log(
+                "request finished",
+                method=request.method,
+                path=path,
+                status_code=status_code,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                outcome=outcome,
+            )
     response.headers[CORRELATION_HEADER] = correlation_id
     return response
 
