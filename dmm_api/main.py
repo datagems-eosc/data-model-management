@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse
+import httpx
 import structlog
 import uvicorn
 
@@ -18,6 +19,7 @@ from dmm_api.logging_config import (
     request_context,
 )
 from dmm_api.uploads import BodyLimitMiddleware
+from dmm_api.tools.AP import log_AP
 from dmm_api.resources.dataset import router as dataset_router
 from dmm_api.resources.converter import router as converter_router
 from dmm_api.resources.security import router as security_router
@@ -26,6 +28,16 @@ configure_logging()
 require_configuration()
 
 logger = structlog.get_logger(__name__)
+
+# Short enough that a readiness probe gets its answer before its own timeout,
+# which it must set above this.
+GRAFEO_READY_TIMEOUT_SECONDS = 4.0
+
+# Kubernetes probes call these every few seconds; a summary entry for each
+# successful call would bury the real requests in the logs. A failed call is
+# still logged. Matched as suffixes, so the path is the same with or without
+# the proxy's ROOT_PATH prefix.
+HEALTH_PATHS = ("/api/v1/health", "/api/v1/health/ready")
 
 
 @asynccontextmanager
@@ -83,14 +95,16 @@ async def log_request(request: Request, call_next):
             outcome, log = "client_error", logger.warning
         else:
             outcome, log = "success", logger.info
-        log(
-            "request finished",
-            method=request.method,
-            path=request.url.path,
-            status_code=status_code,
-            duration_ms=round((time.perf_counter() - started) * 1000, 1),
-            outcome=outcome,
-        )
+        path = request.url.path
+        if not (outcome == "success" and path.endswith(HEALTH_PATHS)):
+            log(
+                "request finished",
+                method=request.method,
+                path=path,
+                status_code=status_code,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                outcome=outcome,
+            )
     response.headers[CORRELATION_HEADER] = correlation_id
     return response
 
@@ -127,6 +141,58 @@ async def home():
     return RedirectResponse(url="/api/v1")
 
 
+@app.get("/api/v1/health")
+async def health():
+    """Liveness: answers while the process serves requests, calling nothing else."""
+    return {"status": "ok", "version": APP_VERSION}
+
+
+async def _grafeo_check() -> str:
+    """Ask Grafeo for one row; return "ok", "unreachable" or "error"."""
+    # Read through log_AP, not copied here, so the Grafeo upgrade check's
+    # rebinding of the settings reaches this call too.
+    try:
+        async with httpx.AsyncClient(timeout=GRAFEO_READY_TIMEOUT_SECONDS) as client:
+            response = await client.post(
+                f"{log_AP.GRAFEO_URL}/cypher",
+                json={"query": "RETURN 1 AS ok"},
+                headers=log_AP.GRAFEO_HEADERS,
+            )
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "readiness: Grafeo did not answer", error_type=type(exc).__name__
+        )
+        return "unreachable"
+    if response.status_code != 200:
+        # A 401 here means the service's Grafeo token is refused, which breaks
+        # every Grafeo read and write as surely as Grafeo being down.
+        logger.warning("readiness: Grafeo refused", status_code=response.status_code)
+        return "error"
+    return "ok"
+
+
+@app.get(
+    "/api/v1/health/ready",
+    responses={503: {"description": "A check failed: the service cannot serve data."}},
+)
+async def health_ready():
+    """Readiness: whether Grafeo answers. The other services are not checked.
+
+    A called service that is down is not this pod's fault, and failing
+    readiness for it would take the pod out of the Service for no gain.
+    """
+    grafeo = await _grafeo_check()
+    ready = grafeo == "ok"
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={
+            "status": "ok" if ready else "unavailable",
+            "version": APP_VERSION,
+            "checks": {"grafeo": grafeo},
+        },
+    )
+
+
 # API
 @app.get("/api/v1")
 async def api_home():
@@ -134,6 +200,16 @@ async def api_home():
     return {
         "message": f"API V1 is running (version: {APP_VERSION})",
         "endpoints": {
+            "health": {
+                "description": "Liveness, with the running version",
+                "methods": ["GET"],
+                "url": "/api/v1/health",
+            },
+            "health/ready": {
+                "description": "Readiness: whether Grafeo answers",
+                "methods": ["GET"],
+                "url": "/api/v1/health/ready",
+            },
             "dataset": {
                 "description": "Get information about dataset endpoints",
                 "methods": ["GET"],
