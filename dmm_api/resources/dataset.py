@@ -3179,6 +3179,11 @@ def _is_date(value: str) -> bool:
     return True
 
 
+def _cypher_strings(values: List[str]) -> str:
+    """A Cypher list literal of values, each a double-quoted, escaped string."""
+    return "[" + ", ".join(f'"{escape_cypher_string(v)}"' for v in values) + "]"
+
+
 def get_aps(
     userId: Optional[List[str]] = None,
     startDate: Optional[List[str]] = None,
@@ -3199,7 +3204,7 @@ def get_aps(
     extended_query = []
     cypher = """ MATCH (u:User)-[:request]->(t:Task)-[:is_accomplished_by]->(ap:Analytical_Pattern) """
     if userId:
-        where_clauses.append("u.id IN [" + ", ".join(repr(x) for x in userId) + "]")
+        where_clauses.append(f"u.id IN {_cypher_strings(userId)}")
     # A Task's startTime is the string the client sent, in whatever format, and
     # Grafeo compares a string with date() as null. So the filters compare
     # the date part as text, both ends included, of startTimes that begin
@@ -3220,7 +3225,7 @@ def get_aps(
         ## A FileObject is an input or an output of an Operator
         extended_query.append(f"""
             MATCH (ap)-[:consist_of]->()-[:input|output]->(fo:FileObject)
-            WHERE fo.id IN {fileObjectId}
+            WHERE fo.id IN {_cypher_strings(fileObjectId)}
         """)
 
     if datasetId:
@@ -3230,11 +3235,11 @@ def get_aps(
             WHERE
                 EXISTS {{
                     MATCH (op)-[:input|output]->(ds:Dataset)
-                    WHERE ds.id IN {datasetId}
+                    WHERE ds.id IN {_cypher_strings(datasetId)}
                 }}
                 OR EXISTS {{
                     MATCH (op)-[:input|output]->(fo:FileObject)<-[:distribution]-(ds:Dataset)
-                    WHERE ds.id IN {datasetId}
+                    WHERE ds.id IN {_cypher_strings(datasetId)}
                 }}
         """)
 
