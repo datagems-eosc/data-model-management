@@ -1,0 +1,498 @@
+{
+  "ap": {
+    "nodes": [
+      {
+        "id": "65270792-0665-4332-aa8a-cf3eb4a3d83f",
+        "labels": [
+          "Analytical_Pattern"
+        ],
+        "properties": {
+          "Description": "Analytical Pattern to update a dataset",
+          "Name": "Update Dataset AP",
+          "Process": "update",
+          "PublishedDate": "03-12-2026",
+          "StartTime": "11:19:26"
+        }
+      },
+      {
+        "id": "f1cf12fb-c1db-4081-90ba-05c7d9c85f43",
+        "labels": [
+          "DataModelManagement_Operator"
+        ],
+        "properties": {
+          "Description": "An operator to update a dataset into DataGEMS",
+          "Name": "Update Operator",
+          "command": "update",
+          "PublishedDate": "03-12-2026",
+          "Software": {},
+          "StartTime": "11:19:26",
+          "Step": 1
+        }
+      },
+      {
+        "id": "602a245a-ec31-4f16-9bb1-d13a696caf34",
+        "labels": [
+          "User"
+        ],
+        "properties": {
+          "UserId": "ADMIN"
+        }
+      },
+      {
+        "id": "97328fcf-5003-46a4-b5ae-1b31f5613d3c",
+        "labels": [
+          "Task"
+        ],
+        "properties": {
+          "Description": "Task to update a dataset",
+          "Name": "Dataset Updating Task"
+        }
+      },
+      {
+        "id": "4f3c2a10-0000-4000-8000-0000000000db",
+        "labels": [
+          "sc:Dataset"
+        ],
+        "properties": {
+          "type": "sc:Dataset",
+          "name": "DMM example: database only",
+          "description": "An example dataset for DMM's tests.",
+          "datePublished": "2025-01-01",
+          "version": "",
+          "license": "CC0 1.0",
+          "url": "",
+          "inLanguage": [
+            "en"
+          ],
+          "country": "GR",
+          "citeAs": "",
+          "conformsTo": "",
+          "headline": "DMM example",
+          "keywords": [
+            "test"
+          ],
+          "fieldOfScience": [
+            "EARTH SCIENCES"
+          ],
+          "status": "loaded",
+          "access": "",
+          "doi": "",
+          "uploadedBy": "ADMIN",
+          "archivedAt": "s3://dataset/4f3c2a10-0000-4000-8000-0000000000db",
+          "encodingFormat": [
+            "text/sql"
+          ]
+        }
+      },
+      {
+        "id": "569db5f9-d265-4ebb-b869-2f09da06462d",
+        "labels": [
+          "Data",
+          "RelationalDatabase",
+          "dg:DatabaseConnection"
+        ],
+        "properties": {
+          "type": "dg:DatabaseConnection",
+          "name": "ds_example",
+          "description": "",
+          "encodingFormat": "text/sql",
+          "contentUrl": "postgresql://localhost:5432/ds_example"
+        }
+      },
+      {
+        "id": "0fc79144-7dec-4836-9d66-3069866d5ddb",
+        "labels": [
+          "Data",
+          "Table",
+          "cr:FileObject"
+        ],
+        "properties": {
+          "type": "cr:FileObject",
+          "name": "readings",
+          "description": "",
+          "encodingFormat": "text/sql",
+          "contentUrl": "ds_example.public.readings",
+          "contentSize": "",
+          "sha256": ""
+        }
+      },
+      {
+        "id": "c40f29fc-edbe-4524-a300-acb9e43db3f6",
+        "labels": [
+          "cr:RecordSet"
+        ],
+        "properties": {
+          "name": "readings",
+          "examples": "{\"id\": [1, 2], \"payload\": [{\"k\": 702}, {\"k\": 1}], \"tags\": [[\"a\"], [\"b\"]], \"taken\": [\"2024-01-01\", \"2024-01-02\"]}"
+        }
+      },
+      {
+        "id": "ee594f43-32f5-45c6-9656-e1828aa6c47b",
+        "labels": [
+          "Column",
+          "cr:Field"
+        ],
+        "properties": {
+          "type": "cr:Field",
+          "name": "id",
+          "description": "",
+          "dataType": "sc:Integer",
+          "column": "id",
+          "sample": [
+            "1",
+            "2",
+            "3"
+          ],
+          "semanticType": ""
+        }
+      },
+      {
+        "id": "e969b4a8-28f9-464d-aafc-9466a5c2134d",
+        "labels": [
+          "Statistics",
+          "dg:ColumnStatistics"
+        ],
+        "properties": {
+          "type": "dg:ColumnStatistics"
+        }
+      },
+      {
+        "id": "87a51947-d066-46df-8939-adb321481cf3",
+        "labels": [
+          "Column",
+          "cr:Field"
+        ],
+        "properties": {
+          "type": "cr:Field",
+          "name": "payload",
+          "description": "",
+          "column": "payload",
+          "sample": [
+            "{\"k\": 702}",
+            "{\"k\": 1}"
+          ],
+          "semanticType": ""
+        }
+      },
+      {
+        "id": "a14ecb77-018c-4ea3-851e-aea9a8cd8f42",
+        "labels": [
+          "Statistics",
+          "dg:ColumnStatistics"
+        ],
+        "properties": {
+          "type": "dg:ColumnStatistics"
+        }
+      },
+      {
+        "id": "f0e795e0-67a3-4e75-9883-b6cb8200d0b6",
+        "labels": [
+          "Column",
+          "cr:Field"
+        ],
+        "properties": {
+          "type": "cr:Field",
+          "name": "tags",
+          "description": "",
+          "column": "tags",
+          "sample": [
+            "[\"a\", \"b\"]"
+          ],
+          "semanticType": ""
+        }
+      },
+      {
+        "id": "d3f9d380-79f7-445b-9f87-487874737340",
+        "labels": [
+          "Statistics",
+          "dg:ColumnStatistics"
+        ],
+        "properties": {
+          "type": "dg:ColumnStatistics"
+        }
+      },
+      {
+        "id": "1b7c10ba-1c42-4b88-89bb-97059689b675",
+        "labels": [
+          "Column",
+          "cr:Field"
+        ],
+        "properties": {
+          "type": "cr:Field",
+          "name": "taken",
+          "description": "",
+          "dataType": "sc:DateTime",
+          "column": "taken",
+          "sample": [
+            "2024-01-01 00:00:00+00"
+          ],
+          "semanticType": ""
+        }
+      },
+      {
+        "id": "4fb1f02f-d66f-4c95-b33c-7d647c235945",
+        "labels": [
+          "Statistics",
+          "dg:ColumnStatistics"
+        ],
+        "properties": {
+          "type": "dg:ColumnStatistics"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "65270792-0665-4332-aa8a-cf3eb4a3d83f",
+        "labels": [
+          "consist_of"
+        ],
+        "to": "f1cf12fb-c1db-4081-90ba-05c7d9c85f43"
+      },
+      {
+        "from": "4f3c2a10-0000-4000-8000-0000000000db",
+        "labels": [
+          "input"
+        ],
+        "to": "f1cf12fb-c1db-4081-90ba-05c7d9c85f43"
+      },
+      {
+        "from": "602a245a-ec31-4f16-9bb1-d13a696caf34",
+        "labels": [
+          "request"
+        ],
+        "to": "97328fcf-5003-46a4-b5ae-1b31f5613d3c"
+      },
+      {
+        "from": "97328fcf-5003-46a4-b5ae-1b31f5613d3c",
+        "labels": [
+          "is_accomplished"
+        ],
+        "to": "65270792-0665-4332-aa8a-cf3eb4a3d83f"
+      },
+      {
+        "from": "4f3c2a10-0000-4000-8000-0000000000db",
+        "to": "569db5f9-d265-4ebb-b869-2f09da06462d",
+        "labels": [
+          "distribution"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "4f3c2a10-0000-4000-8000-0000000000db",
+        "to": "0fc79144-7dec-4836-9d66-3069866d5ddb",
+        "labels": [
+          "distribution"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "0fc79144-7dec-4836-9d66-3069866d5ddb",
+        "to": "569db5f9-d265-4ebb-b869-2f09da06462d",
+        "labels": [
+          "containedIn"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "4f3c2a10-0000-4000-8000-0000000000db",
+        "to": "c40f29fc-edbe-4524-a300-acb9e43db3f6",
+        "labels": [
+          "recordSet"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "c40f29fc-edbe-4524-a300-acb9e43db3f6",
+        "to": "ee594f43-32f5-45c6-9656-e1828aa6c47b",
+        "labels": [
+          "field"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "ee594f43-32f5-45c6-9656-e1828aa6c47b",
+        "to": "0fc79144-7dec-4836-9d66-3069866d5ddb",
+        "labels": [
+          "source/fileObject"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "ee594f43-32f5-45c6-9656-e1828aa6c47b",
+        "to": "e969b4a8-28f9-464d-aafc-9466a5c2134d",
+        "labels": [
+          "statistics"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "c40f29fc-edbe-4524-a300-acb9e43db3f6",
+        "to": "87a51947-d066-46df-8939-adb321481cf3",
+        "labels": [
+          "field"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "87a51947-d066-46df-8939-adb321481cf3",
+        "to": "0fc79144-7dec-4836-9d66-3069866d5ddb",
+        "labels": [
+          "source/fileObject"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "87a51947-d066-46df-8939-adb321481cf3",
+        "to": "a14ecb77-018c-4ea3-851e-aea9a8cd8f42",
+        "labels": [
+          "statistics"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "c40f29fc-edbe-4524-a300-acb9e43db3f6",
+        "to": "f0e795e0-67a3-4e75-9883-b6cb8200d0b6",
+        "labels": [
+          "field"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "f0e795e0-67a3-4e75-9883-b6cb8200d0b6",
+        "to": "0fc79144-7dec-4836-9d66-3069866d5ddb",
+        "labels": [
+          "source/fileObject"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "f0e795e0-67a3-4e75-9883-b6cb8200d0b6",
+        "to": "d3f9d380-79f7-445b-9f87-487874737340",
+        "labels": [
+          "statistics"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "c40f29fc-edbe-4524-a300-acb9e43db3f6",
+        "to": "1b7c10ba-1c42-4b88-89bb-97059689b675",
+        "labels": [
+          "field"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "1b7c10ba-1c42-4b88-89bb-97059689b675",
+        "to": "0fc79144-7dec-4836-9d66-3069866d5ddb",
+        "labels": [
+          "source/fileObject"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      },
+      {
+        "from": "1b7c10ba-1c42-4b88-89bb-97059689b675",
+        "to": "4fb1f02f-d66f-4c95-b33c-7d647c235945",
+        "labels": [
+          "statistics"
+        ],
+        "properties": {
+          "mapping": null,
+          "weight": null,
+          "rank": null,
+          "chunk": null,
+          "similarityScore": null
+        }
+      }
+    ]
+  }
+}
