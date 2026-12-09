@@ -22,7 +22,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 - `GET /api/v1/aplog/search` writes its `userId`, `datasetId` and
   `fileObjectId` values into the query with Cypher's string escaping
-  instead of Python's.
+  instead of Python's (#113).
 
 ## [0.4.8] - 2026-12-03
 
