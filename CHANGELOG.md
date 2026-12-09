@@ -20,9 +20,9 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ### Fixed
 
-- `GET /api/v1/aplog/search` quotes its `userId`, `datasetId` and
-  `fileObjectId` values as Cypher strings, so a value holding a quote or a
-  backslash is matched as written.
+- `GET /api/v1/aplog/search` writes its `userId`, `datasetId` and
+  `fileObjectId` values into the query with Cypher's string escaping
+  instead of Python's.
 
 ## [0.4.8] - 2026-12-03
 
