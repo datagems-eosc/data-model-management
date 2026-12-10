@@ -2748,7 +2748,7 @@ async def execute_and_store_idd(
             json=payload_data,
         )
 
-    if response.status_code >= 400:
+    if not response.is_success:
         raise _upstream_http_error(response, service["name"])
 
     try:
@@ -2759,8 +2759,7 @@ async def execute_and_store_idd(
             "content": response.text,
         }
 
-    # Stored only now that the service has answered, so the AP log holds
-    # no analysis that never ran.
+    # Record successful discovery before executing its SQL locally.
     try:
         store_AP_in_grafeo(ap)
     except Exception as e:

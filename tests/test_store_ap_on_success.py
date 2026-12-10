@@ -5,6 +5,7 @@ Issue #68, and item 5 of #75. Grafeo and the called services are stubbed.
 
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -151,6 +152,32 @@ def test_in_dataset_discovery_stores_nothing_when_the_call_fails(
 
     assert response.status_code == expected_status
     assert stored == []
+
+
+@pytest.mark.parametrize(
+    "route, source",
+    [
+        ("text2sql", "In-Dataset Discovery (text2sql)"),
+        ("explore", "In-Dataset Discovery (explore)"),
+    ],
+)
+@pytest.mark.parametrize("status_code", [302, 304])
+def test_in_dataset_discovery_rejects_a_final_redirect_before_storage_or_query(
+    client, monkeypatch, stored, route, source, status_code
+):
+    _, request, reply = TEXT2SQL
+    _reply(monkeypatch, status_code, _load(reply))
+    execute_query = AsyncMock()
+    monkeypatch.setattr(dataset, "execute_query", execute_query)
+
+    response = client.post(
+        f"/api/v1/in-dataset-discovery/{route}", json=_load(request), headers=TOKEN
+    )
+
+    assert response.status_code == response.json()["code"] == 502
+    assert response.json()["details"] == {"source": source, "statusCode": status_code}
+    assert stored == []
+    execute_query.assert_not_awaited()
 
 
 def test_in_dataset_discovery_stores_its_ap_after_a_successful_call(

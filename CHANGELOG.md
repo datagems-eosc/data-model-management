@@ -25,6 +25,9 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   and `403`, which pass through. Clients that handled an upstream status such
   as `404` or `500` directly can read it from `details.statusCode` on the
   `502` response.
+- In-dataset discovery writes the AP to Grafeo and runs the local SQL query
+  only after an upstream `2xx` response. A final upstream `3xx` response
+  returns `502` with its original status in `details.statusCode`.
 
 ## [0.4.8] - 2026-12-03
 

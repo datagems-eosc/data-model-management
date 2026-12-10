@@ -27,6 +27,10 @@ recommendation, and MoMa-backed dataset linking pass through upstream `400`,
 `details.source` and gives its original status in `details.statusCode`. The
 upstream response body stays in the API logs.
 
+In-dataset discovery requires a final upstream `2xx` before it stores the AP
+or runs the query. If the final response is a `3xx`, the API returns
+`502 Bad Gateway` and includes that status in `details.statusCode`.
+
 ## Error body
 
 An unsuccessful response carries a JSON body like this one:
