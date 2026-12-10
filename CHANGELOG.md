@@ -18,6 +18,14 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   leaves no `request finished` log entry, so the probes do not fill the
   logs; a failed one is logged. No environment variable changes (#112).
 
+### Fixed
+
+- Discovery, query disambiguation, dataset recommendations, and dataset linking
+  now return `502 Bad Gateway` for upstream HTTP errors other than `400`, `401`,
+  and `403`, which pass through. Clients that handled an upstream status such
+  as `404` or `500` directly can read it from `details.statusCode` on the
+  `502` response.
+
 ## [0.4.8] - 2026-12-03
 
 ### Fixed

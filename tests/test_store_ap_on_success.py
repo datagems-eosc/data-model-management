@@ -85,10 +85,10 @@ def _storage_failures(logs) -> list:
 
 
 @pytest.mark.parametrize("route", FORWARDED)
-@pytest.mark.parametrize("status_code", [403, 500])
+@pytest.mark.parametrize("status_code, expected_status", [(403, 403), (500, 502)])
 @pytest.mark.parametrize("with_ap", [False, True])
 def test_a_failed_call_stores_no_ap(
-    client, monkeypatch, stored, route, status_code, with_ap
+    client, monkeypatch, stored, route, status_code, expected_status, with_ap
 ):
     path, request, reply = FORWARDED[route]
     body = {"error": "denied"}
@@ -99,7 +99,7 @@ def test_a_failed_call_stores_no_ap(
     with capture_logs() as logs:
         response = client.post(path, json=_load(request), headers=TOKEN)
 
-    assert response.status_code == status_code
+    assert response.status_code == expected_status
     assert stored == []
     assert _storage_failures(logs) == []
 
@@ -141,15 +141,15 @@ def no_query(monkeypatch):
     monkeypatch.setattr(dataset, "execute_query", fail)
 
 
-@pytest.mark.parametrize("status_code", [403, 500])
+@pytest.mark.parametrize("status_code, expected_status", [(403, 403), (500, 502)])
 def test_in_dataset_discovery_stores_nothing_when_the_call_fails(
-    client, monkeypatch, stored, no_query, status_code
+    client, monkeypatch, stored, no_query, status_code, expected_status
 ):
     path, request, reply = TEXT2SQL
     _reply(monkeypatch, status_code, {"error": "denied"})
     response = client.post(path, json=_load(request), headers=TOKEN)
 
-    assert response.status_code == status_code
+    assert response.status_code == expected_status
     assert stored == []
 
 
