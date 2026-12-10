@@ -22,6 +22,15 @@ The [OpenAPI Reference](openapi.md) gives the responses of each endpoint. This p
 
 When one of the DataGEMS services the API forwards to fails (cross-dataset discovery, in-dataset discovery, query disambiguation, dataset recommendation), the API answers with that service's status. That service's own message stays in the service's logs.
 
+`POST /polyglot/query` returns `400` with a reason when it refuses query input.
+Examples include invalid SQL syntax, unsupported SQL operators or operand
+types, multiple SQL statements in a mixed query, a disallowed CSV path, an
+invalid database name, and a value that cannot be converted to the required
+type during a CSV query. Missing PostgreSQL configuration and
+connection failures return a generic `500`. When text2sql discovery succeeds
+and the SQL query fails, its partial-success body (`code: 207`) reports the
+reason in `content.query_error`.
+
 ## Error body
 
 An unsuccessful response carries a JSON body like this one:

@@ -18,6 +18,20 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   leaves no `request finished` log entry, so the probes do not fill the
   logs; a failed one is logged. No environment variable changes (#112).
 
+### Fixed
+
+- Mixed-source queries in `POST /polyglot/query` now support subqueries,
+  `UNION`, and `WITH` within a single read-only SQL statement. Each query scope
+  applies its own filters when it reads a source.
+- `POST /polyglot/query` now returns `400` with a safe reason when it rejects
+  query input, including mixed-query refusals that previously returned `422`,
+  invalid SQL syntax, unsupported SQL operators or operand types, invalid
+  database names, and value conversion failures during CSV queries.
+  Update clients that check for `422` on these refusals to check for `400`.
+  When discovery succeeds and its SQL query fails, text2sql reports the same
+  safe reason in `content.query_error`. Infrastructure failures still use a
+  generic error message.
+
 ## [0.4.8] - 2026-12-03
 
 ### Fixed
