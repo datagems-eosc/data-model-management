@@ -59,6 +59,10 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - Storing an AP log, or a user's link to a dataset, writes all of it or nothing: the writes go to Grafeo in one transaction, where each was sent on its own and a failure left the earlier ones behind.
   Grafeo must serve its `/tx` API, as 0.5.44 and 0.6.3 do; without it, the AP log routes fail instead of writing without a transaction.
   No environment variable changes.
+- `DELETE /aplog/delete/{ap_id}` deletes the AP and its private nodes and
+  relationships in one Grafeo transaction. Shared AP data, users, datasets,
+  file objects, and database connections are preserved. A missing AP returns
+  `404`.
 
 ## [0.5.0] - 2026-12-16
 
