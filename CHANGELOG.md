@@ -28,6 +28,10 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - In-dataset discovery writes the AP to Grafeo and runs the local SQL query
   only after an upstream `2xx` response. A final upstream `3xx` response
   returns `502` with its original status in `details.statusCode`.
+- `DELETE /aplog/delete/{ap_id}` deletes the AP and its private nodes and
+  relationships in one Grafeo transaction. Shared AP data, users, datasets,
+  file objects, and database connections are preserved. A missing AP returns
+  `404`.
 
 ## [0.4.8] - 2026-12-03
 
