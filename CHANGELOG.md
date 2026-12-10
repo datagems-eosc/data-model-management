@@ -18,6 +18,12 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   leaves no `request finished` log entry, so the probes do not fill the
   logs; a failed one is logged. No environment variable changes (#112).
 
+### Fixed
+
+- `GET /api/v1/aplog/search` writes its `userId`, `datasetId` and
+  `fileObjectId` values into the query with Cypher's string escaping
+  instead of Python's (#113).
+
 ## [0.4.8] - 2026-12-03
 
 ### Fixed
