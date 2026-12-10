@@ -168,25 +168,55 @@ def test_an_unreachable_moma_keeps_the_exception_out_of_the_body(client, monkeyp
     assert isinstance(entry["exc_info"], httpx.ConnectError)
 
 
-@pytest.mark.parametrize("status_code", [400, 500])
-def test_a_forwarded_service_message_stays_out_of_the_body(
-    client, monkeypatch, status_code
+@pytest.mark.parametrize(
+    "method, path, source",
+    [
+        ("POST", "/cross-dataset-discovery/search", "Cross-Dataset Discovery"),
+        ("POST", "/in-dataset-discovery/text2sql", "In-Dataset Discovery (text2sql)"),
+        ("POST", "/in-dataset-discovery/explore", "In-Dataset Discovery (explore)"),
+        ("POST", "/query-disambiguation", "Query Disambiguation"),
+        ("POST", "/dataset-recsys/recommend", "Dataset Recommendation System"),
+        ("POST", "/dataset-linking/register", "MoMa"),
+        ("GET", "/dataset-linking/link1", "MoMa"),
+        ("DELETE", "/dataset-linking/link1", "MoMa"),
+        ("GET", "/dataset-linking/list/d1", "MoMa"),
+    ],
+)
+@pytest.mark.parametrize(
+    "upstream_status, api_status",
+    [(400, 400), (401, 401), (403, 403), (404, 502), (500, 502)],
+)
+def test_a_forwarded_service_error_reports_the_upstream_status(
+    client, monkeypatch, method, path, source, upstream_status, api_status
 ):
     monkeypatch.setattr(
         httpx.AsyncClient,
-        "post",
-        _answer(status_code, json={"error": "query rejected by db.internal"}),
+        method.lower(),
+        _answer(upstream_status, json={"error": "query rejected by db.internal"}),
     )
+    request_body = None
+    if path.startswith("/in-dataset-discovery/"):
+        request_body = json.loads((TEXT2SQL / "in-dataset-request.json").read_text())
+    elif path == "/dataset-linking/register":
+        request_body = json.loads(
+            (TESTS / "dataset-linking" / "dataset-linking-FO.json").read_text()
+        )
+    elif method == "POST":
+        request_body = CDD_REQUEST
+
     with capture_logs() as logs:
-        response = client.post(
-            "/api/v1/cross-dataset-discovery/search", json=CDD_REQUEST, headers=TOKEN
+        response = client.request(
+            method, f"/api/v1{path}", json=request_body, headers=TOKEN
         )
 
-    assert response.status_code == status_code
-    assert response.json()["details"] == {
-        "source": "Cross-Dataset Discovery",
-        "statusCode": status_code,
-    }
+    assert response.status_code == api_status
+    body = response.json()
+    assert body["code"] == api_status
+    assert body["correlationId"] == response.headers["x-tracking-correlation"]
+    details = {"source": source, "statusCode": upstream_status}
+    if path == "/dataset-linking/list/d1":
+        details["dataset_id"] = "d1"
+    assert body["details"] == details
     assert "db.internal" not in response.text
     assert any("db.internal" in e.get("response_text", "") for e in logs)
 

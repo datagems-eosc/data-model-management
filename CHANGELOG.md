@@ -18,6 +18,17 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   leaves no `request finished` log entry, so the probes do not fill the
   logs; a failed one is logged. No environment variable changes (#112).
 
+### Fixed
+
+- Discovery, query disambiguation, dataset recommendations, and dataset linking
+  now return `502 Bad Gateway` for upstream HTTP errors other than `400`, `401`,
+  and `403`, which pass through. Clients that handled an upstream status such
+  as `404` or `500` directly can read it from `details.statusCode` on the
+  `502` response.
+- In-dataset discovery writes the AP to Grafeo and runs the local SQL query
+  only after an upstream `2xx` response. A final upstream `3xx` response
+  returns `502` with its original status in `details.statusCode`.
+
 ## [0.4.8] - 2026-12-03
 
 ### Fixed

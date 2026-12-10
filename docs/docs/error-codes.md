@@ -16,11 +16,20 @@ The [OpenAPI Reference](openapi.md) gives the responses of each endpoint. This p
 | 413 | The request body or an uploaded file is larger than the service accepts |
 | 422 | The request does not match the endpoint's schema |
 | 500 | The service, or one of its data stores, failed |
-| 502 | MoMa answered with an error |
+| 502 | An upstream service answered with an error |
 | 503 | MoMa, or the keys that validate tokens, could not be reached |
 | 504 | MoMa did not answer in time |
 
-When one of the DataGEMS services the API forwards to fails (cross-dataset discovery, in-dataset discovery, query disambiguation, dataset recommendation), the API answers with that service's status. That service's own message stays in the service's logs.
+Cross-dataset discovery, in-dataset discovery, query disambiguation, dataset
+recommendation, and MoMa-backed dataset linking pass through upstream `400`,
+`401`, and `403` responses. For other upstream HTTP errors, these routes return
+`502 Bad Gateway`. The response identifies the upstream service in
+`details.source` and gives its original status in `details.statusCode`. The
+upstream response body stays in the API logs.
+
+In-dataset discovery requires a final upstream `2xx` before it stores the AP
+or runs the query. If the final response is a `3xx`, the API returns
+`502 Bad Gateway` and includes that status in `details.statusCode`.
 
 ## Error body
 
