@@ -171,34 +171,54 @@ def test_select_in_a_name_or_a_string_runs(named_select, query, rows):
     assert mixed_query(query, content_url=named_select).values.tolist() == rows
 
 
-# The filter pushdown into each argument's view supports a single SELECT
-# scope only, so a query with a second SELECT is refused as before.
 @pytest.mark.parametrize(
-    ("query", "selects"),
+    ("query", "rows"),
     [
         (
             "SELECT t.a FROM {{arg1}} AS t "
-            "WHERE t.a IN (SELECT u.a FROM {{arg1}} AS u)",
-            2,
+            "WHERE t.a IN (SELECT t.a FROM {{arg1}} AS t WHERE t.a > 1)",
+            [[3]],
         ),
-        ("SELECT t.a FROM {{arg1}} AS t UNION SELECT t.a FROM {{arg1}} AS t", 2),
-        ("WITH s AS (SELECT t.a FROM {{arg1}} AS t) SELECT s.a FROM s", 2),
-        ("SELECT s.a FROM (SELECT t.a FROM {{arg1}} AS t) AS s", 2),
+        (
+            "SELECT t.a FROM {{arg1}} AS t WHERE t.a < 3 "
+            "UNION SELECT t.a FROM {{arg1}} AS t WHERE t.a > 1 ORDER BY a",
+            [[1], [3]],
+        ),
+        (
+            "WITH s AS (SELECT t.a FROM {{arg1}} AS t WHERE t.a = 1) "
+            "SELECT s.a FROM s",
+            [[1]],
+        ),
+        (
+            "WITH csv_0 AS (SELECT 2 AS a) "
+            "SELECT a FROM {{arg1}} UNION ALL SELECT a FROM csv_0 ORDER BY a",
+            [[1], [2], [3]],
+        ),
+        (
+            'WITH s AS (SELECT a FROM "{{arg1}}") SELECT a FROM s ORDER BY a',
+            [[1], [3]],
+        ),
+        (
+            "SELECT s.a FROM (SELECT t.a FROM {{arg1}} AS t WHERE t.a = 3) AS s",
+            [[3]],
+        ),
+        (
+            "SELECT t.a FROM {{arg1}} AS t WHERE EXISTS "
+            "(SELECT 1 FROM {{arg1}} AS u WHERE u.a < t.a)",
+            [[3]],
+        ),
         (
             "SELECT t.a FROM {{arg1}} AS t WHERE t.a > "
             "(SELECT MIN(u.a) FROM {{arg1}} AS u WHERE u.a IN "
             "(SELECT v.a FROM {{arg1}} AS v))",
-            3,
+            [[3]],
         ),
     ],
 )
-def test_a_query_with_a_second_select_is_refused(named_select, query, selects):
-    with pytest.raises(dataset._QueryRefused) as refused:
-        mixed_query(query, content_url=named_select)
-    assert str(refused.value) == (
-        f"Query contains multiple SELECT statements ({selects}). "
-        "Only single SELECT queries are supported for mixed sources."
-    )
+def test_a_mixed_query_with_multiple_scopes_returns_the_correct_rows(
+    named_select, query, rows
+):
+    assert mixed_query(query, content_url=named_select).values.tolist() == rows
 
 
 @pytest.fixture
@@ -293,9 +313,14 @@ def polyglot_query(client, monkeypatch, query, content_url):
         ),
         (
             "SELECT t.a FROM {{arg1}} as t UNION SELECT t.b FROM {{arg1}} as t",
+            "/tmp/x.csv",
+            "A CSV contentUrl must be a file under s3://dataset/",
+        ),
+        (
+            "SELECT t.a FROM {{arg1}} as t UNION SELECT t.b FROM {{arg1}} as t; "
+            "SELECT 1",
             "s3://dataset/d1/x.csv",
-            "Query contains multiple SELECT statements (2). "
-            "Only single SELECT queries are supported for mixed sources.",
+            "Only a single SELECT query is supported for mixed sources.",
         ),
     ],
 )
@@ -306,6 +331,29 @@ def test_a_refused_mixed_query_answers_422_with_its_reason(
 
     assert response.status_code == 422
     assert response.json()["error"] == reason
+
+
+def test_polyglot_saves_results_for_a_mixed_query_with_multiple_scopes(
+    client, logged_in, named_select, monkeypatch
+):
+    results = []
+
+    def upload_csv(content, dataset_id):
+        results.append(content)
+        return f"s3://results/{dataset_id}", dataset_id
+
+    monkeypatch.setattr(dataset, "upload_csv_to_results", upload_csv)
+    monkeypatch.setattr(dataset, "upload_ap_to_results", lambda *args: None)
+    monkeypatch.setattr(dataset, "store_AP_in_grafeo", lambda ap: None)
+    response = polyglot_query(
+        client,
+        monkeypatch,
+        "WITH s AS (SELECT a FROM {{arg1}}) SELECT a FROM s ORDER BY a",
+        named_select,
+    )
+
+    assert response.status_code == 200
+    assert results == [b"a\n1\n3\n"]
 
 
 def test_a_query_result_needs_a_valid_token(client, monkeypatch):

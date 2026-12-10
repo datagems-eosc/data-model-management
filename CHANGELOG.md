@@ -18,6 +18,12 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   leaves no `request finished` log entry, so the probes do not fill the
   logs; a failed one is logged. No environment variable changes (#112).
 
+### Fixed
+
+- Mixed-source queries in `POST /polyglot/query` now support subqueries,
+  `UNION`, and `WITH` within a single read-only SQL statement. Each query scope
+  applies its own filters when it reads a source.
+
 ## [0.4.8] - 2026-12-03
 
 ### Fixed

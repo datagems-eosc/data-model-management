@@ -16,6 +16,7 @@ import requests
 import sqlglot
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer import optimize
+from sqlglot.optimizer.scope import traverse_scope
 from sqlglot import expressions as exp
 
 from dmm_api.tools.AP.log_AP import (
@@ -2184,7 +2185,7 @@ def execute_query_postgres(query_builder):
         raise Exception(f"PostgreSQL connection failed: {_mask_password(e)}.") from None
 
 
-def _require_one_query(sql: str) -> None:
+def _require_one_query(sql: str) -> exp.Query:
     """Refuse anything but one query: DuckDB runs the SQL as it is.
 
     A statement such as COPY or ATTACH would write files where the query may
@@ -2198,27 +2199,7 @@ def _require_one_query(sql: str) -> None:
         raise _QueryRefused(
             "Only a single SELECT query is supported for mixed sources."
         )
-
-
-def _refuse_a_second_select(sql: str) -> None:
-    """Refuse a query holding more than one SELECT: a subquery, UNION or WITH.
-
-    write_views_minimal_extraction pushes each alias's filters into the view
-    of the argument it reads, which holds only within a single SELECT scope:
-    with a second one, an alias can be read twice or name two arguments, and
-    the query silently loses rows. The SELECTs are counted in the parsed
-    query, so the word in a name or a string does not count.
-    """
-    try:
-        statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
-    except SqlglotError as e:
-        raise _QueryRefused(f"Query could not be parsed: {e}") from e
-    count = sum(len(list(s.find_all(exp.Select))) for s in statements)
-    if count > 1:
-        raise _QueryRefused(
-            f"Query contains multiple SELECT statements ({count}). "
-            "Only single SELECT queries are supported for mixed sources."
-        )
+    return statements[0]
 
 
 def _postgres_db_name(name: str) -> str:
@@ -2275,12 +2256,22 @@ def execute_query_mixed(query_builder):
                     f"Argument '{argname}' has unsupported mimeType: {arg_info.get('mimeType')}"
                 )
 
-        processed_query = query_rewriting_views(query_builder["query"], view_map)
-        _refuse_a_second_select(processed_query)
-        args_map = extract_alias(processed_query, query_builder["args_map"])
-        args_map, query_executable = write_views_minimal_extraction(
-            processed_query, args_map
-        )
+        query = query_builder["query"]
+        processed_query = query_rewriting_views(query, view_map)
+        parsed_query = _require_one_query(processed_query)
+        args_map = query_builder.get("args_map", {})
+        if len(traverse_scope(parsed_query)) > 1:
+            # A shared view cannot carry filters from several scopes. Qualify
+            # source references so a CTE cannot shadow a generated view name.
+            processed_query = query_rewriting_views(query, view_map, schema="main")
+            args_map, query_executable = write_views_minimal_extraction(
+                processed_query, args_map, push_filters=False
+            )
+        else:
+            args_map = extract_alias(processed_query, args_map)
+            args_map, query_executable = write_views_minimal_extraction(
+                processed_query, args_map
+            )
         _require_one_query(query_executable)
 
         if db_connections:
@@ -2335,19 +2326,21 @@ def execute_query_mixed(query_builder):
         raise Exception(_mask_password(e)) from None
 
 
-def query_rewriting_views(query, view_map):
+def query_rewriting_views(query, view_map, *, schema: str | None = None):
     rewritten_query = query
     for argname, view_name in view_map.items():
-        rewritten_query = re.sub(
-            r"\{\{\s*" + re.escape(argname) + r"\s*\}\}",
-            view_name,
-            rewritten_query,
-        )
-        rewritten_query = re.sub(
-            r"\{\s*" + re.escape(argname) + r"\s*\}",
-            view_name,
-            rewritten_query,
-        )
+        argument = re.escape(argname)
+        reference = f"{schema}.{view_name}" if schema else view_name
+        for placeholder in (
+            rf"\{{\{{\s*{argument}\s*\}}\}}",
+            rf"\{{\s*{argument}\s*\}}",
+        ):
+            if schema:
+                # Qualify the view even when the caller quoted its placeholder.
+                rewritten_query = re.sub(
+                    f'"{placeholder}"', f'{schema}."{view_name}"', rewritten_query
+                )
+            rewritten_query = re.sub(placeholder, reference, rewritten_query)
     return rewritten_query
 
 
@@ -3322,58 +3315,47 @@ def _dataset_csv_path(content_url: str) -> str:
     raise _QueryRefused("A CSV contentUrl must be a file under s3://dataset/")
 
 
-def write_views_minimal_extraction(query: str, args_maps: dict[str, dict]):
-    tree = sqlglot.parse_one(query)
-    optimized = optimize(tree)
-
-    filters_by_table = extract_filters_per_tables(optimized)
+def write_views_minimal_extraction(
+    query: str, args_maps: dict[str, dict], *, push_filters: bool = True
+):
+    filters_by_table = {}
+    if push_filters:
+        optimized = optimize(sqlglot.parse_one(query))
+        filters_by_table = extract_filters_per_tables(optimized)
+        query = optimized.sql()
 
     for argname, arg_info in args_maps.items():
         alias = arg_info.get("alias", argname)
         view_name = arg_info.get("view_name", argname)
         conds = filters_by_table.get(alias, [])
-        if not conds:
-            if arg_info.get("mimeType") == "text/sql":
-                db_connection = _postgres_db_name(
-                    arg_info.get("dbConnection", {}).get("name", "")
-                )
-                pg_sql = f"SELECT * FROM {arg_info.get('contentUrl', '')}"
-                pg_sql_escaped = pg_sql.replace("'", "''")
-                view = f"""CREATE OR REPLACE VIEW {view_name} AS
-                    SELECT *
-                    FROM postgres_query(
-                        '{db_connection}',
-                        '{pg_sql_escaped}'
-                    );"""
-            if arg_info.get("mimeType") == "text/csv":
-                local_path = _dataset_csv_path(arg_info.get("contentUrl", ""))
-                view = f"""CREATE OR REPLACE VIEW {view_name} AS
-                    SELECT *
-                    FROM read_csv_auto('{local_path}');"""
-        else:
+        where = ""
+        if conds:
             where_clause = " AND ".join(c for c in conds).replace(
                 f'"{arg_info.get("alias")}".', ""
             )
-            if arg_info.get("mimeType") == "text/sql":
-                db_connection = _postgres_db_name(
-                    arg_info.get("dbConnection", {}).get("name", "")
-                )
-                pg_sql = f"SELECT * FROM {arg_info.get('contentUrl', '')} WHERE {where_clause}"
-                pg_sql_escaped = pg_sql.replace("'", "''")
-                view = f"""CREATE OR REPLACE VIEW {view_name} AS
-                    SELECT *
-                    FROM postgres_query(
-                        '{db_connection}',
-                        '{pg_sql_escaped}'
-                    );"""
-            if arg_info.get("mimeType") == "text/csv":
-                local_path = _dataset_csv_path(arg_info.get("contentUrl", ""))
-                view = f"""CREATE OR REPLACE VIEW {view_name} AS
-                    SELECT *
-                    FROM read_csv_auto('{local_path}')
-                    WHERE {where_clause};"""
+            where = f" WHERE {where_clause}"
+
+        if arg_info.get("mimeType") == "text/sql":
+            db_connection = _postgres_db_name(
+                arg_info.get("dbConnection", {}).get("name", "")
+            )
+            pg_sql = f"SELECT * FROM {arg_info.get('contentUrl', '')}{where}"
+            pg_sql_escaped = pg_sql.replace("'", "''")
+            view = f"""CREATE OR REPLACE VIEW {view_name} AS
+                SELECT *
+                FROM postgres_query(
+                    '{db_connection}',
+                    '{pg_sql_escaped}'
+                );"""
+        elif arg_info.get("mimeType") == "text/csv":
+            local_path = _dataset_csv_path(arg_info.get("contentUrl", ""))
+            view = f"""CREATE OR REPLACE VIEW {view_name} AS
+                SELECT *
+                FROM read_csv_auto('{local_path}'){where};"""
+        else:
+            continue
         args_maps[argname]["view"] = view
-    return args_maps, optimized.sql()
+    return args_maps, query
 
 
 def extract_filters_per_tables(tree):
