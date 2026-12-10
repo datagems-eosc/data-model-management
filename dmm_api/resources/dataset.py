@@ -262,10 +262,6 @@ DATASET_MOUNT = "/s3/dataset/"
 # Where the bucket is mounted: `s3://<folder>/...` is `/s3/<folder>/...`.
 S3_MOUNT = Path("/s3")
 
-# DuckDB errors that say what is wrong with a query's SQL: their message
-# reaches the caller. Any other error during a query stays in the log.
-_SQL_ERRORS = (duckdb.ParserException, duckdb.BinderException, duckdb.CatalogException)
-
 
 class _QueryRefused(ValueError):
     """A query, or one of its sources, that the service will not run.
@@ -2119,21 +2115,52 @@ def _mask_password(error: Exception) -> str:
     return message.replace(password, "***") if password else message
 
 
+def _execute_duckdb_query(connection, query, parameters=None, *, has_csv_source=False):
+    """Translate query errors at execution time, after source setup succeeds."""
+    try:
+        return connection.execute(query, parameters).fetchdf()
+    except duckdb.ParserException:
+        raise _QueryRefused("The SQL query has invalid syntax.") from None
+    except (duckdb.BinderException, duckdb.CatalogException) as e:
+        # DuckDB reports symbolic operators as functions in these diagnostics.
+        # Inspect the diagnostic prefix and return only a fixed public message.
+        if re.match(
+            r"""(?:Binder Error: (?:No function matches the given name and argument types """
+            r"""|Could not choose a best candidate function for the function call )"""
+            r"""['"][!#%&*+./:<=>?@^|~-]+\("""
+            r"""|Catalog Error: Scalar Function with name [!#%&*+./:<=>?@^|~-]+ does not exist!)""",
+            str(e),
+        ):
+            reason = (
+                "The SQL query uses an unsupported operator or operand types "
+                "that the operator does not accept."
+            )
+        elif isinstance(e, duckdb.BinderException):
+            reason = "The SQL query contains an unresolved name or incompatible types."
+        else:
+            reason = "The SQL query references a table, view, or function that is unavailable."
+        raise _QueryRefused(reason) from None
+    except duckdb.ConversionException:
+        if has_csv_source:
+            raise _QueryRefused(
+                "A value in the query or CSV data cannot be converted to the required type."
+            ) from None
+        raise
+
+
 def execute_query_postgres(query_builder):
     """Execute query on PostgreSQL via DuckDB"""
     duckdb_connection = duckdb.connect(database=":memory:", config=DUCKDB_CONFIG)
     t0 = time.perf_counter()
     try:
-        # Install and load postgres extension
-        duckdb_connection.sql("INSTALL postgres;")
-        duckdb_connection.sql("LOAD postgres;")
-
-        db_name = None
+        db_name = ""
         for argname, arg_info in query_builder.get("args_map", {}).items():
             if arg_info.get("mimeType") == "text/sql":
                 db_name = _postgres_db_name(
-                    arg_info.get("dbConnection", {}).get("name", "")
+                    (arg_info.get("dbConnection") or {}).get("name", "")
                 )
+        if not db_name:
+            raise _QueryRefused("The query must specify a database connection name.")
 
         # Attach PostgreSQL database
         db_host = os.getenv("DATAGEMS_POSTGRES_HOST")
@@ -2158,6 +2185,8 @@ def execute_query_postgres(query_builder):
                 f"Please ensure these are set in your docker run command or environment."
             )
 
+        duckdb_connection.sql("INSTALL postgres;")
+        duckdb_connection.sql("LOAD postgres;")
         connection_string = (
             f"dbname={db_name} user={db_user} password={db_password} "
             f"host={db_host} port={db_port}"
@@ -2168,21 +2197,20 @@ def execute_query_postgres(query_builder):
         query = query_rewriting(query_builder)
         duckdb_connection.sql(f"ATTACH '{connection_string}' AS pg_db (TYPE postgres);")
         t1 = time.perf_counter()
-        try:
-            result_df = duckdb_connection.execute(
-                "SELECT * FROM postgres_query('pg_db', ?)", [query]
-            ).fetchdf()
-        finally:
-            duckdb_connection.close()
+        result_df = _execute_duckdb_query(
+            duckdb_connection, "SELECT * FROM postgres_query('pg_db', ?)", [query]
+        )
         logger.info(f"[TIMER] Query execution: {time.perf_counter() - t1:.4f}s")
         return result_df
 
-    except _SQL_ERRORS:
+    except _QueryRefused:
         raise
     except Exception as e:
         # `from None` keeps the original error, which can carry the password,
         # out of this one's traceback, and so out of the log.
         raise Exception(f"PostgreSQL connection failed: {_mask_password(e)}.") from None
+    finally:
+        duckdb_connection.close()
 
 
 def _require_one_query(sql: str) -> exp.Query:
@@ -2193,8 +2221,8 @@ def _require_one_query(sql: str) -> exp.Query:
     """
     try:
         statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
-    except SqlglotError as e:
-        raise _QueryRefused(f"Query could not be parsed: {e}") from e
+    except SqlglotError:
+        raise _QueryRefused("The SQL query has invalid syntax.") from None
     if len(statements) != 1 or not isinstance(statements[0], exp.Query):
         raise _QueryRefused(
             "Only a single SELECT query is supported for mixed sources."
@@ -2202,11 +2230,12 @@ def _require_one_query(sql: str) -> exp.Query:
     return statements[0]
 
 
-def _postgres_db_name(name: str) -> str:
+def _postgres_db_name(name: object) -> str:
     """A PostgreSQL database name, checked before it goes into DuckDB SQL."""
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name or ""):
-        raise ValueError(
-            "A database connection name may hold only letters, digits and _"
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        raise _QueryRefused(
+            "A database connection name must start with a letter or underscore "
+            "and contain only letters, digits, or underscores."
         )
     return name
 
@@ -2226,9 +2255,10 @@ def _restrict_to_datasets(con: duckdb.DuckDBPyConnection) -> None:
 
 def execute_query_mixed(query_builder):
     """Execute query with mixed CSV and PostgreSQL sources via DuckDB"""
+    con = duckdb.connect(database=":memory:", config=DUCKDB_CONFIG)
     try:
-        con = duckdb.connect(database=":memory:", config=DUCKDB_CONFIG)
         db_connections = []
+        has_csv_source = False
         view_map = {}
         # View names are numbered: an argument's name comes from the request
         # and never goes into SQL.
@@ -2247,6 +2277,7 @@ def execute_query_mixed(query_builder):
                 view_map[argname] = view_name
                 arg_info["view_name"] = view_name
             elif arg_info.get("mimeType") == "text/csv":
+                has_csv_source = True
                 view_name = f"csv_{index}"
                 view_map[argname] = view_name
                 arg_info["view_name"] = view_name
@@ -2312,18 +2343,17 @@ def execute_query_mixed(query_builder):
             if view:
                 con.sql(view)
 
-        try:
-            result_df = con.execute(query_executable).fetchdf()
-        finally:
-            con.close()
+        return _execute_duckdb_query(
+            con, query_executable, has_csv_source=has_csv_source
+        )
 
-        return result_df
-
-    except (*_SQL_ERRORS, _QueryRefused):
+    except _QueryRefused:
         raise
     except Exception as e:
         # As in execute_query_postgres: the password stays out of the log.
         raise Exception(_mask_password(e)) from None
+    finally:
+        con.close()
 
 
 def query_rewriting_views(query, view_map, *, schema: str | None = None):
@@ -2411,11 +2441,8 @@ async def extract_query_from_AP(ap_payload, token) -> Dict[str, Any]:
             ap_data = data.get("ap", data)
             request = APRequest(**ap_data)
         G = json_to_graph(request)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to parse the Analytical Pattern: {str(e)}",
-        )
+    except (TypeError, ValueError):
+        raise _QueryRefused("The Analytical Pattern could not be parsed.") from None
 
     (
         AP_nodes,
@@ -2443,10 +2470,13 @@ async def extract_query_from_AP(ap_payload, token) -> Dict[str, Any]:
             db_connection_nodes.append(node_id)
 
     ## Get the query
+    if not operator_nodes:
+        raise _QueryRefused("The Analytical Pattern must include a SQL operator.")
     query_builder = {}
-    query_builder["query"] = (
-        G.nodes[operator_nodes[0]].get("properties", {}).get("query", "")
-    )
+    query = G.nodes[operator_nodes[0]].get("properties", {}).get("query")
+    if not isinstance(query, str) or not query.strip():
+        raise _QueryRefused("The SQL operator must include a non-empty query.")
+    query_builder["query"] = query
 
     ## Get the software
     query_builder["software"] = (
@@ -2590,19 +2620,11 @@ async def polyglot_query(
     except HTTPException:
         raise
     except _QueryRefused as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)
-        )
-    except Exception as e:
-        # DuckDB's own message tells the caller what is wrong with their SQL.
-        # Any other error, such as a failed connection to PostgreSQL, can name
-        # internal hosts or accounts, so it stays in the log.
-        if isinstance(e, _SQL_ERRORS):
-            detail = f"Failed to execute query: {e}"
-        else:
-            detail = "Failed to execute query"
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=detail
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to execute query",
         )
 
 
@@ -2615,19 +2637,17 @@ async def execute_query(wrapped: WrappedAPRequest, token: str):
         elif query_builder["type"] == "mixed":
             result = execute_query_mixed(query_builder)
         elif query_builder["type"] == "unknown":
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Could not determine the MIME type of one or more FileObjects in the AP. Please ensure all FileObjects have a valid encodingFormat.",
+            raise _QueryRefused(
+                "Could not determine the MIME type of one or more FileObjects in the AP. "
+                "Please ensure all FileObjects have a valid encodingFormat."
             )
         else:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Unsupported query type '{query_builder['type']}'. Expected 'postgres' or 'mixed'.",
+            raise _QueryRefused(
+                "Unsupported query type. Expected 'postgres' or 'mixed'."
             )
     else:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Unsupported software '{query_builder['software']}'. Only DuckDB-based operators are supported.",
+        raise _QueryRefused(
+            "Unsupported query software. Only DuckDB-based operators are supported."
         )
 
     ap_payload, dataset_id = generate_dataset_node(ap_payload)
@@ -2859,10 +2879,10 @@ async def execute_and_store_idd(
             logger.error(
                 "query execution failed after in-dataset discovery", exc_info=True
             )
-            if isinstance(e, HTTPException):
-                query_error = str(e.detail)
-            elif isinstance(e, _SQL_ERRORS):
+            if isinstance(e, _QueryRefused):
                 query_error = str(e)
+            elif isinstance(e, HTTPException) and 400 <= e.status_code < 500:
+                query_error = str(e.detail)
             else:
                 query_error = "Failed to execute query"
             # Build a partial success envelope

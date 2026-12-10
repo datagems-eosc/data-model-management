@@ -84,10 +84,10 @@ def test_a_database_name_is_accepted(name):
 
 
 @pytest.mark.parametrize(
-    "name", ["", "zoo db", "zoo-db", "a.b", "x' AS y (TYPE postgres); COPY"]
+    "name", [None, 42, "", "zoo db", "zoo-db", "a.b", "x' AS y (TYPE postgres); COPY"]
 )
 def test_any_other_database_name_is_refused(name):
-    with pytest.raises(ValueError):
+    with pytest.raises(dataset._QueryRefused):
         dataset._postgres_db_name(name)
 
 
@@ -322,15 +322,47 @@ def polyglot_query(client, monkeypatch, query, content_url):
             "s3://dataset/d1/x.csv",
             "Only a single SELECT query is supported for mixed sources.",
         ),
+        (
+            "SELECT FROM WHERE",
+            "s3://dataset/d1/x.csv",
+            "The SQL query has invalid syntax.",
+        ),
+        (
+            "SELECT DATE '2024-01-01' * 2 FROM {{arg1}}",
+            "s3://dataset/d1/x.csv",
+            "The SQL query uses an unsupported operator or operand types "
+            "that the operator does not accept.",
+        ),
+        (
+            "SELECT lower(t.a) FROM {{arg1}} AS t",
+            "s3://dataset/d1/x.csv",
+            "The SQL query contains an unresolved name or incompatible types.",
+        ),
     ],
 )
-def test_a_refused_mixed_query_answers_422_with_its_reason(
+def test_a_refused_mixed_query_answers_400_with_its_reason(
     client, logged_in, mount, monkeypatch, query, content_url, reason
 ):
     response = polyglot_query(client, monkeypatch, query, content_url)
 
-    assert response.status_code == 422
+    assert response.status_code == response.json()["code"] == 400
     assert response.json()["error"] == reason
+
+
+def test_a_csv_type_mismatch_reports_a_safe_reason(
+    client, logged_in, named_select, monkeypatch
+):
+    response = polyglot_query(
+        client,
+        monkeypatch,
+        "SELECT CAST(t.selected AS INTEGER) FROM {{arg1}} AS t",
+        named_select,
+    )
+
+    assert response.status_code == response.json()["code"] == 400
+    assert response.json()["error"] == (
+        "A value in the query or CSV data cannot be converted to the required type."
+    )
 
 
 def test_polyglot_saves_results_for_a_mixed_query_with_multiple_scopes(
