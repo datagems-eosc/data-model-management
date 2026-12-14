@@ -223,13 +223,15 @@ class DatasetProperty(str, Enum):
     recordSet = "recordSet"  # Special value
 
 
-# TODO: add sorting by Dataset size
 class DatasetOrderBy(str, Enum):
     id = "id"
     name = "name"
-    license = "license"
+    headline = "headline"
+    size = "size"
     version = "version"
     datePublished = "datePublished"
+    uploadedBy = "uploadedBy"
+    status = "status"
 
 
 class DatasetState(str, Enum):

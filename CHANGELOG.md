@@ -7,6 +7,10 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- `orderBy` in `GET /dataset/search` supports sorting by all documented dataset properties (#8).
+
 ### Added
 
 - `GET /api/v1/health` answers `{"status": "ok", "version": "<version>"}`
