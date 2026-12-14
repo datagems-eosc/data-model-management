@@ -956,7 +956,7 @@ Parameters:
 - nodeIds: UUID(s) to fetch.
 - properties: Which dataset properties to include (e.g. url, country, name, archivedAt, datePublished).
 - types: Filter by DatasetType (CSV, TextSet, ImageSet, ...).
-- orderBy: Field(s) to sort by (archivedAt, datePublished, name, ...).
+- orderBy: Field(s) to sort by: id, name, headline, size, version, datePublished, uploadedBy, status.
 - direction (int): 1 = ascending (default), -1 = descending.
 - publishedDateFrom (date YYYY-MM-DD): Minimum datePublished.
 - publishedDateTo (date YYYY-MM-DD): Maximum datePublished.
