@@ -73,15 +73,15 @@ An unsuccessful response carries a JSON body like this one, from
 | `details` | When a service the API called failed: `source`, that service, and `statusCode`, the status it answered with, if it answered. Some errors add more fields, such as the dataset ID |
 | `correlationId` | The request's correlation ID, also returned in the `x-tracking-correlation` header |
 
-An error of a service the API called (`424` or `502` in the section above)
-also carries the fields of the DataGEMS common error format:
+An error of a service the API called (`424`, `502`, `503` or `504` in the
+section above) also carries the fields of the DataGEMS common error format:
 
 | Field | Content |
 | - | - |
 | `source` | `data-model-management` |
 | `visibility` | `system`: the message is for integrators, not for end users |
 | `message` | The same text as `error` |
-| `causes` | The errors received, closest first, the last being the initial cause. First the called service's error, with its status in `statusCode`; then the errors it received, unchanged. A service that did not answer with an error in the common format appears with what is known: `statusCode`, `source`, `code` `UPSTREAM_ERROR` and a `system` message |
+| `causes` | The errors received, closest first, the last being the initial cause. First the called service's error, with its status in `statusCode`; then the errors it received, unchanged. A service that did not answer with an error in the common format appears with what is known: `statusCode`, `source`, `code` `UPSTREAM_ERROR` and a `system` message. Left out on a `503` or `504`, when nothing was received |
 
 A user interface shows the last entry of `causes` whose `visibility` is
 `user`: it tells the user what to change. The API's other errors move to

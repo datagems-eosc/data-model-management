@@ -33,7 +33,8 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   not to retry. No environment variable changes (#114).
 - The error bodies of these routes add the fields of the DataGEMS common error
   format: `source`, `visibility`, `message`, and `causes`, the errors the
-  called service returned, closest first. The `503` body of
+  called service returned, closest first. Their `error` text changes to
+  say what went wrong, such as `MoMa refused the request.` The `503` body of
   `GET /api/v1/dataset-linking/list/{dataset_id}` no longer has
   `details.request_error_type`. "Status & Error Codes" in the documentation
   describes both (#114).
