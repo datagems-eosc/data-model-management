@@ -35,13 +35,7 @@
           "distribution"
         ],
         "to": "883b5c9b-408a-4dd8-8619-e34e664b9920",
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "c893daaf-680f-4947-88e5-03fd61900795",
@@ -49,13 +43,7 @@
           "distribution"
         ],
         "to": "f5234567-890a-bcde-f012-3456789abcde",
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "c893daaf-680f-4947-88e5-03fd61900795",
@@ -63,13 +51,7 @@
           "recordSet"
         ],
         "to": "eb87b0f3-fb8a-4a24-8234-3da28b7398a0",
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "eb87b0f3-fb8a-4a24-8234-3da28b7398a0",
@@ -77,13 +59,7 @@
           "field"
         ],
         "to": "c5f7c053-4aa5-4c3f-9d7f-9a2d58a3b6e1",
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "c5f7c053-4aa5-4c3f-9d7f-9a2d58a3b6e1",
@@ -91,13 +67,7 @@
           "source/fileObject"
         ],
         "to": "883b5c9b-408a-4dd8-8619-e34e664b9920",
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "c5f7c053-4aa5-4c3f-9d7f-9a2d58a3b6e1",
@@ -105,13 +75,7 @@
           "statistics"
         ],
         "to": "6bc80891-81bf-4890-9e47-44f6ee72a6c1",
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       }
     ],
     "nodes": [
@@ -121,11 +85,11 @@
           "Analytical_Pattern"
         ],
         "properties": {
-          "Description": "Analytical Pattern to update a dataset",
-          "Name": "Update Dataset AP",
-          "Process": "update",
-          "PublishedDate": "09-12-2025",
-          "StartTime": "10:00:00"
+          "description": "Analytical Pattern to update a dataset",
+          "name": "Update Dataset AP",
+          "process": "update",
+          "publishedDate": "2025-12-09",
+          "startTime": "10:00:00"
         }
       },
       {
@@ -134,13 +98,13 @@
           "DataModelManagement_Operator"
         ],
         "properties": {
-          "Description": "An operator to update a dataset into DataGEMS",
-          "Name": "Update Operator",
+          "description": "An operator to update a dataset into DataGEMS",
+          "name": "Update Operator",
           "command": "update",
-          "PublishedDate": "09-12-2025",
-          "Software": {},
-          "StartTime": "10:00:00",
-          "Step": 1
+          "publishedDate": "2025-12-09",
+          "software": {},
+          "startTime": "10:00:00",
+          "step": 1
         }
       },
       {
@@ -273,7 +237,7 @@
           "User"
         ],
         "properties": {
-          "UserId": "ADMIN"
+          "userId": "ADMIN"
         }
       },
       {
@@ -282,8 +246,8 @@
           "Task"
         ],
         "properties": {
-          "Description": "Task to update a dataset",
-          "Name": "Dataset Updating Task"
+          "description": "Task to update a dataset",
+          "name": "Dataset Updating Task"
         }
       }
     ]

@@ -7,11 +7,11 @@
           "Analytical_Pattern"
         ],
         "properties": {
-          "Description": "Analytical Pattern to update a dataset",
-          "Name": "Update Dataset AP",
-          "Process": "update",
-          "PublishedDate": "03-12-2026",
-          "StartTime": "11:19:26"
+          "description": "Analytical Pattern to update a dataset",
+          "name": "Update Dataset AP",
+          "process": "update",
+          "publishedDate": "2026-12-03",
+          "startTime": "11:19:26"
         }
       },
       {
@@ -20,13 +20,13 @@
           "DataModelManagement_Operator"
         ],
         "properties": {
-          "Description": "An operator to update a dataset into DataGEMS",
-          "Name": "Update Operator",
+          "description": "An operator to update a dataset into DataGEMS",
+          "name": "Update Operator",
           "command": "update",
-          "PublishedDate": "03-12-2026",
-          "Software": {},
-          "StartTime": "11:19:26",
-          "Step": 1
+          "publishedDate": "2026-12-03",
+          "software": {},
+          "startTime": "11:19:26",
+          "step": 1
         }
       },
       {
@@ -35,7 +35,7 @@
           "User"
         ],
         "properties": {
-          "UserId": "ADMIN"
+          "userId": "ADMIN"
         }
       },
       {
@@ -44,8 +44,8 @@
           "Task"
         ],
         "properties": {
-          "Description": "Task to update a dataset",
-          "Name": "Dataset Updating Task"
+          "description": "Task to update a dataset",
+          "name": "Dataset Updating Task"
         }
       },
       {
@@ -152,13 +152,7 @@
         "labels": [
           "distribution"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "4f3c2a10-0000-4000-8000-0000000000db",
@@ -166,13 +160,7 @@
         "labels": [
           "distribution"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "0fc79144-7dec-4836-9d66-3069866d5ddb",
@@ -180,13 +168,7 @@
         "labels": [
           "containedIn"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       }
     ]
   }

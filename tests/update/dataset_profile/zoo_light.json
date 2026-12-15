@@ -35,13 +35,7 @@
           "distribution"
         ],
         "to": "883b5c9b-408a-4dd8-8619-e34e664b9920",
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "c893daaf-680f-4947-88e5-03fd61900795",
@@ -49,13 +43,7 @@
           "distribution"
         ],
         "to": "f5234567-890a-bcde-f012-3456789abcde",
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       }
     ],
     "nodes": [
@@ -65,11 +53,11 @@
           "Analytical_Pattern"
         ],
         "properties": {
-          "Description": "Analytical Pattern to update a dataset",
-          "Name": "Update Dataset AP",
-          "Process": "update",
-          "PublishedDate": "09-12-2025",
-          "StartTime": "10:00:00"
+          "description": "Analytical Pattern to update a dataset",
+          "name": "Update Dataset AP",
+          "process": "update",
+          "publishedDate": "2025-12-09",
+          "startTime": "10:00:00"
         }
       },
       {
@@ -78,13 +66,13 @@
           "DataModelManagement_Operator"
         ],
         "properties": {
-          "Description": "An operator to update a dataset into DataGEMS",
-          "Name": "Update Operator",
+          "description": "An operator to update a dataset into DataGEMS",
+          "name": "Update Operator",
           "command": "update",
-          "PublishedDate": "09-12-2025",
-          "Software": {},
-          "StartTime": "10:00:00",
-          "Step": 1
+          "publishedDate": "2025-12-09",
+          "software": {},
+          "startTime": "10:00:00",
+          "step": 1
         }
       },
       {
@@ -166,7 +154,7 @@
           "User"
         ],
         "properties": {
-          "UserId": "ADMIN"
+          "userId": "ADMIN"
         }
       },
       {
@@ -175,8 +163,8 @@
           "Task"
         ],
         "properties": {
-          "Description": "Task to update a dataset",
-          "Name": "Dataset Updating Task"
+          "description": "Task to update a dataset",
+          "name": "Dataset Updating Task"
         }
       }
     ]

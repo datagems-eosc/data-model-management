@@ -7,11 +7,11 @@
           "Analytical_Pattern"
         ],
         "properties": {
-          "Description": "Analytical Pattern to update a dataset",
-          "Name": "Update Dataset AP",
-          "Process": "update",
-          "PublishedDate": "03-12-2026",
-          "StartTime": "11:19:26"
+          "description": "Analytical Pattern to update a dataset",
+          "name": "Update Dataset AP",
+          "process": "update",
+          "publishedDate": "2026-12-03",
+          "startTime": "11:19:26"
         }
       },
       {
@@ -20,13 +20,13 @@
           "DataModelManagement_Operator"
         ],
         "properties": {
-          "Description": "An operator to update a dataset into DataGEMS",
-          "Name": "Update Operator",
+          "description": "An operator to update a dataset into DataGEMS",
+          "name": "Update Operator",
           "command": "update",
-          "PublishedDate": "03-12-2026",
-          "Software": {},
-          "StartTime": "11:19:26",
-          "Step": 1
+          "publishedDate": "2026-12-03",
+          "software": {},
+          "startTime": "11:19:26",
+          "step": 1
         }
       },
       {
@@ -35,7 +35,7 @@
           "User"
         ],
         "properties": {
-          "UserId": "ADMIN"
+          "userId": "ADMIN"
         }
       },
       {
@@ -44,8 +44,8 @@
           "Task"
         ],
         "properties": {
-          "Description": "Task to update a dataset",
-          "Name": "Dataset Updating Task"
+          "description": "Task to update a dataset",
+          "name": "Dataset Updating Task"
         }
       },
       {
@@ -275,13 +275,7 @@
         "labels": [
           "distribution"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "4f3c2a10-0000-4000-8000-0000000000db",
@@ -289,13 +283,7 @@
         "labels": [
           "distribution"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "0fc79144-7dec-4836-9d66-3069866d5ddb",
@@ -303,13 +291,7 @@
         "labels": [
           "containedIn"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "4f3c2a10-0000-4000-8000-0000000000db",
@@ -317,13 +299,7 @@
         "labels": [
           "recordSet"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "c40f29fc-edbe-4524-a300-acb9e43db3f6",
@@ -331,13 +307,7 @@
         "labels": [
           "field"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "ee594f43-32f5-45c6-9656-e1828aa6c47b",
@@ -345,13 +315,7 @@
         "labels": [
           "source/fileObject"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "ee594f43-32f5-45c6-9656-e1828aa6c47b",
@@ -359,13 +323,7 @@
         "labels": [
           "statistics"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "c40f29fc-edbe-4524-a300-acb9e43db3f6",
@@ -373,13 +331,7 @@
         "labels": [
           "field"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "87a51947-d066-46df-8939-adb321481cf3",
@@ -387,13 +339,7 @@
         "labels": [
           "source/fileObject"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "87a51947-d066-46df-8939-adb321481cf3",
@@ -401,13 +347,7 @@
         "labels": [
           "statistics"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "c40f29fc-edbe-4524-a300-acb9e43db3f6",
@@ -415,13 +355,7 @@
         "labels": [
           "field"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "f0e795e0-67a3-4e75-9883-b6cb8200d0b6",
@@ -429,13 +363,7 @@
         "labels": [
           "source/fileObject"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "f0e795e0-67a3-4e75-9883-b6cb8200d0b6",
@@ -443,13 +371,7 @@
         "labels": [
           "statistics"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "c40f29fc-edbe-4524-a300-acb9e43db3f6",
@@ -457,13 +379,7 @@
         "labels": [
           "field"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "1b7c10ba-1c42-4b88-89bb-97059689b675",
@@ -471,13 +387,7 @@
         "labels": [
           "source/fileObject"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       },
       {
         "from": "1b7c10ba-1c42-4b88-89bb-97059689b675",
@@ -485,13 +395,7 @@
         "labels": [
           "statistics"
         ],
-        "properties": {
-          "mapping": null,
-          "weight": null,
-          "rank": null,
-          "chunk": null,
-          "similarityScore": null
-        }
+        "properties": {}
       }
     ]
   }
