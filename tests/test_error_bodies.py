@@ -355,6 +355,69 @@ def test_a_path_moma_does_not_serve_answers_502(
     assert body["causes"] == [{"statusCode": 404, **moma}]
 
 
+# No answer at all is 503, no answer in time 504, and an answer that is not a
+# usable HTTP response 502. Nothing was received, so there are no causes.
+@pytest.mark.parametrize(
+    "method, path, name, repo, exc, api_status, message",
+    [
+        (method, path, name, repo, exc, api_status, message.format(name))
+        for method, path, name, repo, item in FORWARDING_ROUTES
+        for exc, api_status, message in [
+            (
+                httpx.ConnectError("cannot connect to svc.internal:443"),
+                503,
+                "{} could not be reached.",
+            ),
+            (
+                httpx.ConnectTimeout("svc.internal timed out"),
+                504,
+                "{} did not answer in time.",
+            ),
+            (
+                httpx.ReadTimeout("svc.internal timed out"),
+                504,
+                "{} did not answer in time.",
+            ),
+            (
+                httpx.RemoteProtocolError("svc.internal closed the connection"),
+                502,
+                "{} failed to answer the request.",
+            ),
+            (
+                httpx.TooManyRedirects("svc.internal redirected too often"),
+                502,
+                "{} failed to answer the request.",
+            ),
+        ]
+    ],
+)
+def test_a_called_service_without_a_usable_answer_answers_by_what_went_wrong(
+    client, monkeypatch, method, path, name, repo, exc, api_status, message
+):
+    async def fail(self, url, **kwargs):
+        raise exc
+
+    monkeypatch.setattr(httpx.AsyncClient, method.lower(), fail)
+    with capture_logs() as logs:
+        response = _forward(client, method, path)
+
+    assert response.status_code == api_status
+    details = {"source": name}
+    if path == "/dataset-linking/list/d1":
+        details["dataset_id"] = "d1"
+    assert response.json() == {
+        "code": api_status,
+        "error": message,
+        "details": details,
+        "source": "data-model-management",
+        "visibility": "system",
+        "message": message,
+        "correlationId": response.headers["x-tracking-correlation"],
+    }
+    (entry,) = [e for e in logs if e["event"] == f"No usable answer from {name}"]
+    assert entry["exc_info"] is True
+
+
 def test_an_unreachable_login_server_keeps_its_host_out_of_the_body(monkeypatch):
     async def fail():
         raise httpx.ConnectError("cannot connect to login.internal:443")

@@ -266,6 +266,52 @@ def _upstream_http_error(
     )
 
 
+# The service answered, but with something that is not an HTTP response this
+# service can use: a broken reply, a body it cannot decode, a redirect loop.
+_UNUSABLE_ANSWERS = (
+    httpx.RemoteProtocolError,
+    httpx.DecodingError,
+    httpx.TooManyRedirects,
+)
+
+
+def _unreachable_error(
+    exc: httpx.RequestError,
+    service_name: str,
+    *,
+    dataset_id: str | None = None,
+) -> HTTPException:
+    """Map a call that got no usable answer to this API's status and body.
+
+    No answer in time is a 504, an unusable answer a 502, and no answer at
+    all a 503. Nothing was received, so there are no causes, and the
+    exception, which can name the host, stays in the log.
+    """
+    if isinstance(exc, httpx.TimeoutException):
+        api_status = status.HTTP_504_GATEWAY_TIMEOUT
+        message = f"{service_name} did not answer in time."
+    elif isinstance(exc, _UNUSABLE_ANSWERS):
+        api_status = status.HTTP_502_BAD_GATEWAY
+        message = f"{service_name} failed to answer the request."
+    else:
+        api_status = status.HTTP_503_SERVICE_UNAVAILABLE
+        message = f"{service_name} could not be reached."
+
+    context = {"dataset_id": dataset_id} if dataset_id is not None else {}
+    logger.error(f"No usable answer from {service_name}", exc_info=True, **context)
+    return HTTPException(
+        status_code=api_status,
+        detail=ErrorEnvelope(
+            code=api_status,
+            error=message,
+            details={"source": service_name, **context},
+            source=SERVICE_SOURCE,
+            visibility="system",
+            message=message,
+        ).model_dump(exclude_none=True),
+    )
+
+
 class DatasetType(str, Enum):
     FileObject = "cr:FileObject"  # Special value
     FileSet = "cr:FileSet"  # Special value
@@ -1933,14 +1979,17 @@ async def execute_and_store(
         )
     ap_obj = APRequest.model_validate(payload_data["ap"])
     payload_data["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.post(
-            service["url"],
-            headers=_service_headers(token),
-            json=payload_data,
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                service["url"],
+                headers=_service_headers(token),
+                json=payload_data,
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, service["name"])
 
     if not response.is_success:
         raise _upstream_http_error(response, service["name"], service["source"])
@@ -2027,14 +2076,17 @@ async def execute_and_store_query_disambiguation(
     ap_obj = APRequest.model_validate(payload_data["ap"])
 
     payload_data["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.post(
-            service["url"],
-            headers=_service_headers(token),
-            json=payload_data,
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                service["url"],
+                headers=_service_headers(token),
+                json=payload_data,
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, service["name"])
 
     if not response.is_success:
         raise _upstream_http_error(response, service["name"], service["source"])
@@ -2120,14 +2172,17 @@ async def execute_and_store_dataset_recommendations(
             ).model_dump(exclude_none=True),
         )
 
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.post(
-            service["url"],
-            headers=_service_headers(token),
-            json=payload_data,
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                service["url"],
+                headers=_service_headers(token),
+                json=payload_data,
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, service["name"])
 
     if not response.is_success:
         raise _upstream_http_error(response, service["name"], service["source"])
@@ -2827,14 +2882,17 @@ async def execute_and_store_idd(
     else:
         payload_data = {"ap": normalized_ap}
 
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.post(
-            service["url"],
-            headers=_service_headers(token),
-            json=payload_data,
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                service["url"],
+                headers=_service_headers(token),
+                json=payload_data,
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, service["name"])
 
     if not response.is_success:
         raise _upstream_http_error(response, service["name"], service["source"])
@@ -3537,14 +3595,17 @@ async def register_dataset_linking(
 
     ap_obj = APRequest.model_validate(payload_data)
     payload_data = ap_obj.model_dump(by_alias=True)
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.post(
-            url,
-            headers=_service_headers(token),
-            json=payload_data,
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                url,
+                headers=_service_headers(token),
+                json=payload_data,
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, "MoMa")
 
     if not response.is_success:
         raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
@@ -3582,13 +3643,16 @@ async def get_dataset_linking(
     """
     url = f"{MOMA_URL}datasets/relationships/{id}"
 
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.get(
-            url,
-            headers=_service_headers(token),
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.get(
+                url,
+                headers=_service_headers(token),
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, "MoMa")
 
     if not response.is_success:
         raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
@@ -3624,13 +3688,16 @@ async def delete_dataset_linking_elt(
     """
     url = f"{MOMA_URL}datasets/relationships/{id}"
 
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.delete(
-            url,
-            headers=_service_headers(token),
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.delete(
+                url,
+                headers=_service_headers(token),
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, "MoMa")
 
     if not response.is_success:
         raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
@@ -3693,24 +3760,7 @@ async def list_dataset_linking(
                 item_route=True,
             )
         except httpx.RequestError as e:
-            logger.error(
-                "MoMa API request error during dataset fetch",
-                dataset_id=dataset_id,
-                timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
-                exc_info=True,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    error="Failed to connect to MoMa API",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "request_error_type": type(e).__name__,
-                    },
-                ).model_dump(exclude_none=True),
-            )
+            raise _unreachable_error(e, "MoMa", dataset_id=dataset_id)
         except Exception:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

@@ -18,15 +18,16 @@ The [OpenAPI Reference](openapi.md) gives the responses of each endpoint. This p
 | 424 | A service the API called refused the request: the item does not exist or is not accessible, or the input is invalid. `causes` says why |
 | 500 | The service, or one of its data stores, failed |
 | 502 | A service the API called failed, or answered in a way the API cannot use |
-| 503 | MoMa, or the keys that validate tokens, could not be reached |
-| 504 | MoMa did not answer in time |
+| 503 | A service the API called, or the keys that validate tokens, could not be reached |
+| 504 | A service the API called did not answer in time |
 
 ## Errors of the services the API calls
 
 Cross-dataset discovery, in-dataset discovery, query disambiguation, dataset
 recommendation and dataset linking call another DataGEMS service. When that
-service answers with an error, the API never passes its status through: it
-answers by whose fault the service says it is.
+service answers with an error, or does not answer, the API never passes its
+status through: it answers by whose fault the service says it is, or by what
+went wrong.
 
 | The called service answered | The API answers |
 | - | - |
@@ -35,6 +36,9 @@ answers by whose fault the service says it is.
 | `404` on any other route, or MoMa's `ROUTE_NOT_FOUND` on any route: a path it does not serve | `502` |
 | `5xx` | `502` |
 | A final `3xx`, after following redirects | `502` |
+| A reply that is not a usable HTTP response, such as a broken reply, a body that cannot be decoded, or too many redirects | `502` |
+| Nothing: it could not be reached | `503` |
+| Nothing in time | `504` |
 
 A `424` is a client error: change the request, since repeating it will not
 succeed. A `502` is a server error: the request was fine, and a retry may
@@ -44,7 +48,7 @@ sections 15.5 and 15.6), and the DataGEMS error format, which also answers
 
 `details.source` names the called service and `details.statusCode` gives its
 status. `causes` carries its error, as the next section describes; its body
-otherwise stays in the API logs.
+otherwise stays in the API logs. When it sent no status, both are left out.
 
 The API follows redirects and accepts only a final `2xx` from a called service.
 A final `3xx` answers `502 Bad Gateway`, with that status in `details.statusCode`.
