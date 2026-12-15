@@ -186,6 +186,22 @@ def _upstream_http_error(
     )
 
 
+def _moma_item_missing(response: httpx.Response) -> bool:
+    """Whether MoMa's 404 means the requested item does not exist.
+
+    MoMa answers a path it does not serve with 404 too, and the code
+    ROUTE_NOT_FOUND: then the MoMa URL is wrong, a failed service rather than
+    a missing item.
+    """
+    if response.status_code != status.HTTP_404_NOT_FOUND:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return True
+    return not (isinstance(body, dict) and body.get("code") == "ROUTE_NOT_FOUND")
+
+
 class DatasetType(str, Enum):
     FileObject = "cr:FileObject"  # Special value
     FileSet = "cr:FileSet"  # Special value
@@ -3502,6 +3518,14 @@ async def get_dataset_linking(
             headers=_service_headers(token),
         )
 
+    if _moma_item_missing(response):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=ErrorEnvelope(
+                code=status.HTTP_404_NOT_FOUND,
+                error=f"Dataset linking element {id} not found",
+            ).model_dump(exclude_none=True),
+        )
     if response.status_code >= 400:
         raise _upstream_http_error(response, "MoMa")
 
@@ -3544,6 +3568,14 @@ async def delete_dataset_linking_elt(
             headers=_service_headers(token),
         )
 
+    if _moma_item_missing(response):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=ErrorEnvelope(
+                code=status.HTTP_404_NOT_FOUND,
+                error=f"Dataset linking element {id} not found",
+            ).model_dump(exclude_none=True),
+        )
     if response.status_code >= 400:
         raise _upstream_http_error(response, "MoMa")
 
@@ -3579,6 +3611,14 @@ async def list_dataset_linking(
                 headers=_service_headers(token),
             )
 
+            if _moma_item_missing(response):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=ErrorEnvelope(
+                        code=status.HTTP_404_NOT_FOUND,
+                        error=f"Dataset with ID {dataset_id} not found",
+                    ).model_dump(exclude_none=True),
+                )
             response.raise_for_status()
             dlelements = response.json()
             logger.info(
@@ -3596,6 +3636,8 @@ async def list_dataset_linking(
                 linked_elements=dlelements,
             )
 
+        except HTTPException:
+            raise
         except httpx.HTTPStatusError as e:
             raise _upstream_http_error(e.response, "MoMa", dataset_id=dataset_id)
         except httpx.RequestError as e:

@@ -10,7 +10,7 @@ The [OpenAPI Reference](openapi.md) gives the responses of each endpoint. This p
 | 400 | The request is invalid, for example a malformed Analytical Pattern or a missing field |
 | 401 | The token is missing or invalid |
 | 403 | The token's audience does not include this service |
-| 404 | The dataset, query result or AP log does not exist, or no endpoint matches the path |
+| 404 | The dataset, dataset linking element, query result or AP log does not exist, or no endpoint matches the path |
 | 409 | The dataset already exists, or its files have already been moved |
 | 410 | `POST /convert`, deprecated since v0.3.1 |
 | 413 | The request body or an uploaded file is larger than the service accepts |
@@ -25,7 +25,11 @@ recommendation, and MoMa-backed dataset linking pass through upstream `400`,
 `401`, and `403` responses. For other upstream HTTP errors, these routes return
 `502 Bad Gateway`. The response identifies the upstream service in
 `details.source` and gives its original status in `details.statusCode`. The
-upstream response body stays in the API logs.
+upstream response body stays in the API logs. The dataset-linking lookups
+(`GET` and `DELETE /dataset-linking/{id}`, `GET /dataset-linking/list/{dataset_id}`)
+are the exception for `404`: there MoMa's `404` means the item does not exist,
+and the API answers `404`, unless MoMa's error code is `ROUTE_NOT_FOUND`, a
+path MoMa does not serve, which answers `502`.
 
 In-dataset discovery requires a final upstream `2xx` before it stores the AP
 or runs the query. If the final response is a `3xx`, the API returns

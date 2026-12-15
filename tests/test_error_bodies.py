@@ -168,23 +168,40 @@ def test_an_unreachable_moma_keeps_the_exception_out_of_the_body(client, monkeyp
     assert isinstance(entry["exc_info"], httpx.ConnectError)
 
 
+FORWARDING_ROUTES = [
+    ("POST", "/cross-dataset-discovery/search", "Cross-Dataset Discovery"),
+    ("POST", "/in-dataset-discovery/text2sql", "In-Dataset Discovery (text2sql)"),
+    ("POST", "/in-dataset-discovery/explore", "In-Dataset Discovery (explore)"),
+    ("POST", "/query-disambiguation", "Query Disambiguation"),
+    ("POST", "/dataset-recsys/recommend", "Dataset Recommendation System"),
+    ("POST", "/dataset-linking/register", "MoMa"),
+    ("GET", "/dataset-linking/link1", "MoMa"),
+    ("DELETE", "/dataset-linking/link1", "MoMa"),
+    ("GET", "/dataset-linking/list/d1", "MoMa"),
+]
+# On these lookups MoMa's 404 means the item does not exist: the caller's
+# 404, not a failed service. Elsewhere a 404 means a wrong service URL.
+NOT_FOUND = {
+    ("GET", "/dataset-linking/link1"): "Dataset linking element link1 not found",
+    ("DELETE", "/dataset-linking/link1"): "Dataset linking element link1 not found",
+    ("GET", "/dataset-linking/list/d1"): "Dataset with ID d1 not found",
+}
+
+
 @pytest.mark.parametrize(
-    "method, path, source",
+    "method, path, source, upstream_status, api_status",
     [
-        ("POST", "/cross-dataset-discovery/search", "Cross-Dataset Discovery"),
-        ("POST", "/in-dataset-discovery/text2sql", "In-Dataset Discovery (text2sql)"),
-        ("POST", "/in-dataset-discovery/explore", "In-Dataset Discovery (explore)"),
-        ("POST", "/query-disambiguation", "Query Disambiguation"),
-        ("POST", "/dataset-recsys/recommend", "Dataset Recommendation System"),
-        ("POST", "/dataset-linking/register", "MoMa"),
-        ("GET", "/dataset-linking/link1", "MoMa"),
-        ("DELETE", "/dataset-linking/link1", "MoMa"),
-        ("GET", "/dataset-linking/list/d1", "MoMa"),
+        (method, path, source, upstream_status, api_status)
+        for method, path, source in FORWARDING_ROUTES
+        for upstream_status, api_status in [
+            (400, 400),
+            (401, 401),
+            (403, 403),
+            (404, 502),
+            (500, 502),
+        ]
+        if not (upstream_status == 404 and (method, path) in NOT_FOUND)
     ],
-)
-@pytest.mark.parametrize(
-    "upstream_status, api_status",
-    [(400, 400), (401, 401), (403, 403), (404, 502), (500, 502)],
 )
 def test_a_forwarded_service_error_reports_the_upstream_status(
     client, monkeypatch, method, path, source, upstream_status, api_status
@@ -219,6 +236,46 @@ def test_a_forwarded_service_error_reports_the_upstream_status(
     assert body["details"] == details
     assert "db.internal" not in response.text
     assert any("db.internal" in e.get("response_text", "") for e in logs)
+
+
+@pytest.mark.parametrize("method, path", list(NOT_FOUND))
+def test_a_missing_dataset_linking_item_answers_404(client, monkeypatch, method, path):
+    monkeypatch.setattr(
+        httpx.AsyncClient,
+        method.lower(),
+        _answer(404, json={"error": "no such node in db.internal"}),
+    )
+
+    response = client.request(method, f"/api/v1{path}", headers=TOKEN)
+
+    assert response.status_code == 404
+    body = response.json()
+    assert body["code"] == 404
+    assert body["error"] == NOT_FOUND[(method, path)]
+    assert "details" not in body
+    assert body["correlationId"] == response.headers["x-tracking-correlation"]
+    assert "db.internal" not in response.text
+
+
+# MoMa answers a path it does not serve with 404 and ROUTE_NOT_FOUND: then our
+# MoMa URL is wrong, a failed service, not a missing item.
+@pytest.mark.parametrize("method, path", list(NOT_FOUND))
+def test_a_lookup_on_a_path_moma_does_not_serve_answers_502(
+    client, monkeypatch, method, path
+):
+    monkeypatch.setattr(
+        httpx.AsyncClient,
+        method.lower(),
+        _answer(404, json={"source": "moma-management", "code": "ROUTE_NOT_FOUND"}),
+    )
+
+    response = client.request(method, f"/api/v1{path}", headers=TOKEN)
+
+    assert response.status_code == 502
+    details = {"source": "MoMa", "statusCode": 404}
+    if path == "/dataset-linking/list/d1":
+        details["dataset_id"] = "d1"
+    assert response.json()["details"] == details
 
 
 def test_an_unreachable_login_server_keeps_its_host_out_of_the_body(monkeypatch):
