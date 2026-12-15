@@ -347,6 +347,32 @@ def test_a_cause_carries_the_status_received_not_the_one_its_body_claims(
     assert response.json()["causes"] == [{**received, "statusCode": 403}]
 
 
+@pytest.mark.parametrize("method, path, name, repo, item", FORWARDING_ROUTES)
+def test_a_body_that_is_almost_an_error_object_is_not_copied(
+    client, monkeypatch, method, path, name, repo, item
+):
+    received = {
+        "source": repo,
+        "code": "FORBIDDEN",
+        "message": "Forbidden",
+        "stackTrace": "at svc.internal:8080",
+    }
+    monkeypatch.setattr(httpx.AsyncClient, method.lower(), _answer(403, json=received))
+
+    response = _forward(client, method, path)
+
+    assert response.status_code == 424
+    assert response.json()["causes"] == [
+        {
+            "statusCode": 403,
+            "source": repo,
+            "code": "UPSTREAM_ERROR",
+            "visibility": "system",
+            "message": f"{repo} answered 403.",
+        }
+    ]
+
+
 # MoMa answers an item it does not have with 404 in its own error format, as
 # dev MoMa does: the caller asked for something that does not exist.
 @pytest.mark.parametrize("method, path, name, repo, item", ITEM_ROUTES)
