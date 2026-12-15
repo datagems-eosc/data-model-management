@@ -8,14 +8,11 @@ These are binding. They override any general default behaviour.
 
 1. **Check every prompt before acting on it.** If it is ambiguous, incomplete
    or looks meant for a different conversation, stop and ask first.
-2. **Never touch anything outside this repository.** Not sibling repositories,
-   not `$HOME` dotfiles, not system paths, not global installs. Reading outside
-   it is not allowed either without asking first, unless the user asked for
-   that read (one file they named, only read, holding no credential) or this
-   repository's own rules list it. The exceptions are the session scratchpad
-   directory, written by its full path, for throwaway files, and this
-   repository's own memory store, read freely, for facts true only on this
-   machine, saved on a yes.
+2. **Never touch anything outside this repository.**
+   Not sibling repositories, not `$HOME` dotfiles, not system paths, not global installs.
+   A shell redirect is a write too.
+   Reading outside it is not allowed either without asking first, unless the user asked for that read (one file they named, only read, holding no credential) or this repository's own rules list it.
+   The exceptions are the session scratchpad directory, written by its full path, for throwaway files, and this repository's own memory store, read freely, for facts true only on this machine, saved on a yes.
 3. **Never `git commit` without explicit permission**, every time. "The change
    is finished" is not permission.
 4. **Silence is never a yes.** Only an explicit answer counts. If a reply skips
@@ -27,7 +24,7 @@ These are binding. They override any general default behaviour.
    `git commit -a`. Enumerate paths.
 7. **One commit per topic**, and every commit an agent authors ends its subject
    line with `[BOT]` and carries no trailers. Never a commit called "update".
-8. **`.temp/` is gitignored scratch space.** Read it, say which file and why
+8. **`.temp/` is local scratch space, kept out of git.** Read it, say which file and why
    before writing, never overwrite without a named yes, never commit it, and
    never point a committed file at anything in it.
 9. **Know a file's size before reading it whole.** Check first anything
@@ -38,9 +35,10 @@ These are binding. They override any general default behaviour.
     initiative.** Describe the command and let the user run it.
 11. **Ask instead of investigating, when asking is cheaper**, and be brief.
 12. **Never reach the network without a yes**, every time. Any request to a
-    host other than localhost needs one, including web searches, `git fetch`
+    host other than localhost needs one, including web searches, `git pull`
     and package installs. Name the URL, what is sent, why, and whether it is
-    required or nice to have, then wait. A read the user asks for is its own
+    required or nice to have, then wait. `git fetch`, `git ls-remote` or
+    `git remote show` run alone against a remote on github.com needs none. A read the user asks for is its own
     yes only when it is one command to the host they named, only reads, uses
     no credential and sends nothing they did not name. Show the command, then
     run it. A read this repository's own rules list needs no yes.
