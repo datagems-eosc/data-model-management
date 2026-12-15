@@ -206,8 +206,9 @@ def _causes(
                 "message": f"{source} answered {response.status_code}.",
             }
         ]
-    entry = {"statusCode": response.status_code}
-    entry.update({k: v for k, v in error.items() if k != "causes"})
+    entry = {k: v for k, v in error.items() if k != "causes"}
+    # The status is the one observed on the response, whatever the body says.
+    entry["statusCode"] = response.status_code
     received = error.get("causes")
     received = (
         [c for c in received if isinstance(c, dict)]
@@ -227,16 +228,19 @@ def _upstream_http_error(
 ) -> HTTPException:
     """Map a called service's error answer to this API's status and body.
 
-    `item_route`: the request names an item the service stores, so its 404
-    means the item does not exist. On any other route a 404 means a wrong
-    service URL, as does MoMa's ROUTE_NOT_FOUND on any route.
+    `item_route`: the request names an item the service stores, so a 404
+    in the service's own error format means the item does not exist. Any
+    other 404 means a wrong service URL: on any other route, MoMa's
+    ROUTE_NOT_FOUND, or a body not in that format, which may come from a
+    proxy in front of the service rather than from the service.
     """
     upstream_status = response.status_code
     error = _error_object(response)
     refused = upstream_status in _REFUSALS or (
         upstream_status == status.HTTP_404_NOT_FOUND
         and item_route
-        and (error or {}).get("code") != "ROUTE_NOT_FOUND"
+        and error is not None
+        and error["code"] != "ROUTE_NOT_FOUND"
     )
     if refused:
         api_status = status.HTTP_424_FAILED_DEPENDENCY

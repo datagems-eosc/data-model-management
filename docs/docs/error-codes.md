@@ -31,9 +31,9 @@ went wrong.
 
 | The called service answered | The API answers |
 | - | - |
-| `400`, `403`, `409` or `422`, or `404` on a dataset-linking route: it refused the request | `424` |
+| `400`, `403`, `409` or `422`, or MoMa's own `404` on a dataset-linking route: it refused the request | `424` |
 | `401`, for a token the API already accepted | `502` |
-| `404` on any other route, or MoMa's `ROUTE_NOT_FOUND` on any route: a path it does not serve | `502` |
+| Any other `404`: on any other route, MoMa's `ROUTE_NOT_FOUND`, or a body not in the DataGEMS error format, which may come from a proxy in front of the service | `502` |
 | `5xx` | `502` |
 | A final `3xx`, after following redirects | `502` |
 | A reply that is not a usable HTTP response, such as a broken reply, a body that cannot be decoded, or too many redirects | `502` |

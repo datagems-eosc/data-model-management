@@ -234,7 +234,8 @@ def _details(name, path, upstream_status):
 
 
 # A refusal (the caller's fault) answers 424; a service that broke, or could
-# not be used, answers 502. A 404 refuses only on a route that names an item.
+# not be used, answers 502. A 404 refuses only on a route that names an item,
+# and only in MoMa's own error format, which this body is not: see below.
 # A final 3xx means the service did not answer the request: 502.
 @pytest.mark.parametrize(
     "method, path, name, repo, upstream_status, api_status",
@@ -246,7 +247,7 @@ def _details(name, path, upstream_status):
             (400, 424),
             (401, 502),
             (403, 424),
-            (404, 424 if item else 502),
+            (404, 502),
             (409, 424),
             (422, 424),
             (500, 502),
@@ -331,6 +332,42 @@ def test_a_called_service_error_object_is_forwarded_with_its_causes(
         },
         {"statusCode": 404, **ORIGIN},
     ]
+
+
+@pytest.mark.parametrize("method, path, name, repo, item", FORWARDING_ROUTES)
+def test_a_cause_carries_the_status_received_not_the_one_its_body_claims(
+    client, monkeypatch, method, path, name, repo, item
+):
+    received = {**ORIGIN, "source": repo, "statusCode": 200}
+    monkeypatch.setattr(httpx.AsyncClient, method.lower(), _answer(403, json=received))
+
+    response = _forward(client, method, path)
+
+    assert response.status_code == 424
+    assert response.json()["causes"] == [{**received, "statusCode": 403}]
+
+
+# MoMa answers an item it does not have with 404 in its own error format, as
+# dev MoMa does: the caller asked for something that does not exist.
+@pytest.mark.parametrize("method, path, name, repo, item", ITEM_ROUTES)
+def test_an_item_moma_does_not_have_answers_424(
+    client, monkeypatch, method, path, name, repo, item
+):
+    moma = {
+        "source": "moma-management",
+        "code": "NOT_FOUND",
+        "visibility": "user",
+        "message": "Not found",
+    }
+    monkeypatch.setattr(httpx.AsyncClient, method.lower(), _answer(404, json=moma))
+
+    response = _forward(client, method, path)
+
+    assert response.status_code == 424
+    body = response.json()
+    assert body["message"] == "MoMa refused the request."
+    assert body["details"] == _details(name, path, 404)
+    assert body["causes"] == [{**moma, "statusCode": 404}]
 
 
 # MoMa answers a path it does not serve with 404 and ROUTE_NOT_FOUND, as dev
