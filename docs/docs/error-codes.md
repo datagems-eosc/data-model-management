@@ -55,12 +55,13 @@ A final `3xx` answers `502 Bad Gateway`, with that status in `details.statusCode
 
 ## Error body
 
-An unsuccessful response carries a JSON body like this one:
+An unsuccessful response carries a JSON body like this one, from
+`GET /api/v1/polyglot/query/result/{id}`:
 
 ```json
 {
     "code": 404,
-    "error": "Dataset with ID 729f8932-8300-4ac5-a71e-b41904ca7433 not found in Neo4j",
+    "error": "Result for dataset ID '729f8932-8300-4ac5-a71e-b41904ca7433' not found.",
     "correlationId": "5b1e0c9a-3f4d-4e2b-9a71-0c2d8e6f1a33"
 }
 ```
