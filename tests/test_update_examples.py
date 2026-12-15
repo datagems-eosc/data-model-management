@@ -5,12 +5,19 @@ profiler sends. These tests check what the route makes of them: which nodes
 and edges reach MoMa, that the dataset's `size` and `encodingFormat` arrive
 as the profiler wrote them, and when the dataset is marked ready.
 
+The examples are also the reference for the property naming the platform
+agreed on, following Neo4j's naming recommendations within PG-JSON: property
+keys in lowerCamelCase, no property whose value is null (Neo4j and MoMa store
+none), and `publishedDate` as an ISO date.
+
 MoMa, Grafeo and the token check are stubbed. `conftest.py` loads `dev.env`,
 so a call that was not stubbed would reach the dev deployment: every other
 outgoing request fails the test instead.
 """
 
 import json
+import re
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -28,6 +35,14 @@ EXAMPLES = Path(__file__).parent / "update" / "dataset_profile"
 # The nodes that describe the request itself; everything else in a profile
 # AP describes the dataset.
 AP_LABELS = {"Analytical_Pattern", "DataModelManagement_Operator", "User", "Task"}
+EXAMPLE_NAMES = [
+    "zoo_light.json",
+    "zoo_heavy.json",
+    "oasa_light.json",
+    "database_light.json",
+    "database_heavy.json",
+]
+LOWER_CAMEL_CASE = re.compile(r"[a-z][a-zA-Z0-9]*")
 
 
 def _load(name: str) -> dict:
@@ -41,6 +56,25 @@ def _dataset_node(nodes: list[dict]) -> dict:
 
 def _edge_keys(edges: list[dict]) -> set[tuple]:
     return {(e["from"], e["to"], tuple(e["labels"])) for e in edges}
+
+
+def _properties(name: str):
+    """Yields (where, key, value) for every property of every node and edge."""
+    ap = _load(name)["ap"]
+    for node in ap["nodes"]:
+        for key, value in node.get("properties", {}).items():
+            yield f"node {node['id']}", key, value
+    for edge in ap["edges"]:
+        where = f"edge {edge['from']} -{edge['labels']}-> {edge['to']}"
+        for key, value in edge.get("properties", {}).items():
+            yield where, key, value
+
+
+def _is_iso_date(value) -> bool:
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except (TypeError, ValueError):
+        return False
 
 
 @pytest.fixture
@@ -156,3 +190,30 @@ def test_encoding_format_reaches_moma_as_a_list(client, services, name, formats)
     assert response.status_code == 200, response.text
     properties = _dataset_node(services["upserts"][0]["nodes"])["properties"]
     assert properties["encodingFormat"] == formats
+
+
+@pytest.mark.parametrize("name", EXAMPLE_NAMES)
+def test_every_property_key_is_lower_camel_case(name):
+    wrong = [
+        (where, key)
+        for where, key, _ in _properties(name)
+        if not LOWER_CAMEL_CASE.fullmatch(key)
+    ]
+    assert wrong == []
+
+
+@pytest.mark.parametrize("name", EXAMPLE_NAMES)
+def test_no_property_is_null(name):
+    null = [(where, key) for where, key, value in _properties(name) if value is None]
+    assert null == []
+
+
+@pytest.mark.parametrize("name", EXAMPLE_NAMES)
+def test_every_published_date_is_an_iso_date(name):
+    dates = [
+        (where, value)
+        for where, key, value in _properties(name)
+        if key == "publishedDate"
+    ]
+    assert dates != []
+    assert [(where, v) for where, v in dates if not _is_iso_date(v)] == []
