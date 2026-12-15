@@ -86,7 +86,7 @@ def _storage_failures(logs) -> list:
 
 
 @pytest.mark.parametrize("route", FORWARDED)
-@pytest.mark.parametrize("status_code, expected_status", [(403, 403), (500, 502)])
+@pytest.mark.parametrize("status_code, expected_status", [(403, 424), (500, 502)])
 @pytest.mark.parametrize("with_ap", [False, True])
 def test_a_failed_call_stores_no_ap(
     client, monkeypatch, stored, route, status_code, expected_status, with_ap
@@ -142,7 +142,7 @@ def no_query(monkeypatch):
     monkeypatch.setattr(dataset, "execute_query", fail)
 
 
-@pytest.mark.parametrize("status_code, expected_status", [(403, 403), (500, 502)])
+@pytest.mark.parametrize("status_code, expected_status", [(403, 424), (500, 502)])
 def test_in_dataset_discovery_stores_nothing_when_the_call_fails(
     client, monkeypatch, stored, no_query, status_code, expected_status
 ):

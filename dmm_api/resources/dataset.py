@@ -140,34 +140,110 @@ class APlogSuccessEnvelope(BaseModel):
     total: Optional[int] = None
 
 
+SERVICE_SOURCE = "data-model-management"
+
+
 class ErrorEnvelope(BaseModel):
     code: int
     error: str
     details: Optional[Dict[str, Any]] = None
+    # The platform's common error format (datagems-eosc/dg-feature-tracking#9),
+    # so far on the errors of called services only. `code` keeps the HTTP
+    # status that clients already read.
+    source: str | None = None
+    visibility: str | None = None
+    message: str | None = None
+    causes: list[dict[str, Any]] | None = None
+
+
+# A called service that answers one of these refused the request: the
+# caller's fault, so a 4xx. Any other error status means it broke or could
+# not be used (its 401 is for a token this service already accepted): a 5xx.
+_REFUSALS = {
+    status.HTTP_400_BAD_REQUEST,
+    status.HTTP_403_FORBIDDEN,
+    status.HTTP_409_CONFLICT,
+    status.HTTP_422_UNPROCESSABLE_ENTITY,
+}
+
+
+def _error_object(response: httpx.Response) -> dict[str, Any] | None:
+    """The called service's error, if its body is one in the common format."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    code = body.get("code")
+    if not (
+        isinstance(body.get("source"), str)
+        and isinstance(code, (str, int))
+        and not isinstance(code, bool)
+        and body.get("visibility") in ("user", "system")
+        and isinstance(body.get("message"), str)
+    ):
+        return None
+    return body
+
+
+def _causes(
+    response: httpx.Response, error: dict[str, Any] | None, source: str
+) -> list[dict[str, Any]]:
+    """The errors received from a called service, closest first.
+
+    Its error object, with the status of its response and without its own
+    causes, then those causes unchanged. A body that is not an error object
+    may carry internal details, so only what is known about it is kept.
+    """
+    if error is None:
+        return [
+            {
+                "statusCode": response.status_code,
+                "source": source,
+                "code": "UPSTREAM_ERROR",
+                "visibility": "system",
+                "message": f"{source} answered {response.status_code}.",
+            }
+        ]
+    entry = {"statusCode": response.status_code}
+    entry.update({k: v for k, v in error.items() if k != "causes"})
+    received = error.get("causes")
+    received = (
+        [c for c in received if isinstance(c, dict)]
+        if isinstance(received, list)
+        else []
+    )
+    return [entry, *received]
 
 
 def _upstream_http_error(
-    response: httpx.Response, service_name: str, *, dataset_id: str | None = None
+    response: httpx.Response,
+    service_name: str,
+    source: str,
+    *,
+    dataset_id: str | None = None,
+    item_route: bool = False,
 ) -> HTTPException:
-    """Map a called service's HTTP error to the status exposed by this API."""
+    """Map a called service's error answer to this API's status and body.
+
+    `item_route`: the request names an item the service stores, so its 404
+    means the item does not exist. On any other route a 404 means a wrong
+    service URL, as does MoMa's ROUTE_NOT_FOUND on any route.
+    """
     upstream_status = response.status_code
-    api_status = status.HTTP_502_BAD_GATEWAY
-    if upstream_status in {
-        status.HTTP_400_BAD_REQUEST,
-        status.HTTP_401_UNAUTHORIZED,
-        status.HTTP_403_FORBIDDEN,
-    }:
-        api_status = upstream_status
-    status_messages = {
-        status.HTTP_401_UNAUTHORIZED: "Authentication failed. The token is invalid, expired, or missing.",
-        status.HTTP_403_FORBIDDEN: "Authorization failed. You lack the required role to perform this action.",
-        status.HTTP_424_FAILED_DEPENDENCY: "The service failed to communicate with a required dependency (OIDC provider, database, etc.).",
-        status.HTTP_500_INTERNAL_SERVER_ERROR: "An unexpected error occurred in the service while processing the request.",
-        status.HTTP_503_SERVICE_UNAVAILABLE: "The service is not ready. A core component may have failed during initialization.",
-    }
-    error_message = f"{service_name} returned error {upstream_status}"
-    if context_message := status_messages.get(upstream_status):
-        error_message = f"{error_message} — {context_message}"
+    error = _error_object(response)
+    refused = upstream_status in _REFUSALS or (
+        upstream_status == status.HTTP_404_NOT_FOUND
+        and item_route
+        and (error or {}).get("code") != "ROUTE_NOT_FOUND"
+    )
+    if refused:
+        api_status = status.HTTP_424_FAILED_DEPENDENCY
+        message = f"{service_name} refused the request."
+    else:
+        api_status = status.HTTP_502_BAD_GATEWAY
+        message = f"{service_name} failed to answer the request."
 
     context = {"dataset_id": dataset_id} if dataset_id is not None else {}
     logger.error(
@@ -180,26 +256,14 @@ def _upstream_http_error(
         status_code=api_status,
         detail=ErrorEnvelope(
             code=api_status,
-            error=error_message,
+            error=message,
             details={"source": service_name, "statusCode": upstream_status, **context},
+            source=SERVICE_SOURCE,
+            visibility="system",
+            message=message,
+            causes=_causes(response, error, source),
         ).model_dump(exclude_none=True),
     )
-
-
-def _moma_item_missing(response: httpx.Response) -> bool:
-    """Whether MoMa's 404 means the requested item does not exist.
-
-    MoMa answers a path it does not serve with 404 too, and the code
-    ROUTE_NOT_FOUND: then the MoMa URL is wrong, a failed service rather than
-    a missing item.
-    """
-    if response.status_code != status.HTTP_404_NOT_FOUND:
-        return False
-    try:
-        body = response.json()
-    except ValueError:
-        return True
-    return not (isinstance(body, dict) and body.get("code") == "ROUTE_NOT_FOUND")
 
 
 class DatasetType(str, Enum):
@@ -329,28 +393,36 @@ class _QueryRefused(ValueError):
     """
 
 
+# `source` is the service's repository name, as the platform's error format
+# names a component.
 EXTERNAL_SERVICES = {
     "/cross-dataset-discovery/search": {
         "url": f"{CDD_URL}search-ap/",
         "name": "Cross-Dataset Discovery",
+        "source": "cross-dataset-discovery",
     },
     "/in-dataset-discovery/text2sql": {
         "url": f"{IDD_URL}text2sql4ap",
         "name": "In-Dataset Discovery (text2sql)",
+        "source": "in-dataset-discovery",
     },
     "/in-dataset-discovery/explore": {
         "url": f"{IDD_URL}explore4ap",
         "name": "In-Dataset Discovery (explore)",
+        "source": "in-dataset-discovery",
     },
     "/dataset-recsys/recommend": {
         "url": f"{REC_SYS_URL}recommend/ap",
         "name": "Dataset Recommendation System",
+        "source": "dataset-recsys",
     },
     "/query-disambiguation": {
         "url": f"{QD_URL}query_disambiguation4ap",
         "name": "Query Disambiguation",
+        "source": "dg-query-disambiguation",
     },
 }
+MOMA_SOURCE = "moma-management"
 
 
 async def get_dataset_metadata(
@@ -1871,7 +1943,7 @@ async def execute_and_store(
         )
 
     if response.status_code >= 400:
-        raise _upstream_http_error(response, service["name"])
+        raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
         response_payload = response.json()
@@ -1965,7 +2037,7 @@ async def execute_and_store_query_disambiguation(
         )
 
     if response.status_code >= 400:
-        raise _upstream_http_error(response, service["name"])
+        raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
         response_payload = response.json()
@@ -2058,7 +2130,7 @@ async def execute_and_store_dataset_recommendations(
         )
 
     if response.status_code >= 400:
-        raise _upstream_http_error(response, service["name"])
+        raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
         response_payload = response.json()
@@ -2765,7 +2837,7 @@ async def execute_and_store_idd(
         )
 
     if not response.is_success:
-        raise _upstream_http_error(response, service["name"])
+        raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
         response_payload = response.json()
@@ -3475,7 +3547,7 @@ async def register_dataset_linking(
         )
 
     if response.status_code >= 400:
-        raise _upstream_http_error(response, "MoMa")
+        raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
 
     try:
         response_payload = response.json()
@@ -3518,16 +3590,8 @@ async def get_dataset_linking(
             headers=_service_headers(token),
         )
 
-    if _moma_item_missing(response):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=ErrorEnvelope(
-                code=status.HTTP_404_NOT_FOUND,
-                error=f"Dataset linking element {id} not found",
-            ).model_dump(exclude_none=True),
-        )
     if response.status_code >= 400:
-        raise _upstream_http_error(response, "MoMa")
+        raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
 
     try:
         response_payload = response.json()
@@ -3568,16 +3632,8 @@ async def delete_dataset_linking_elt(
             headers=_service_headers(token),
         )
 
-    if _moma_item_missing(response):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=ErrorEnvelope(
-                code=status.HTTP_404_NOT_FOUND,
-                error=f"Dataset linking element {id} not found",
-            ).model_dump(exclude_none=True),
-        )
     if response.status_code >= 400:
-        raise _upstream_http_error(response, "MoMa")
+        raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
 
     return {
         "code": response.status_code,
@@ -3611,14 +3667,6 @@ async def list_dataset_linking(
                 headers=_service_headers(token),
             )
 
-            if _moma_item_missing(response):
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=ErrorEnvelope(
-                        code=status.HTTP_404_NOT_FOUND,
-                        error=f"Dataset with ID {dataset_id} not found",
-                    ).model_dump(exclude_none=True),
-                )
             response.raise_for_status()
             dlelements = response.json()
             logger.info(
@@ -3636,10 +3684,14 @@ async def list_dataset_linking(
                 linked_elements=dlelements,
             )
 
-        except HTTPException:
-            raise
         except httpx.HTTPStatusError as e:
-            raise _upstream_http_error(e.response, "MoMa", dataset_id=dataset_id)
+            raise _upstream_http_error(
+                e.response,
+                "MoMa",
+                MOMA_SOURCE,
+                dataset_id=dataset_id,
+                item_route=True,
+            )
         except httpx.RequestError as e:
             logger.error(
                 "MoMa API request error during dataset fetch",

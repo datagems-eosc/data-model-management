@@ -168,49 +168,52 @@ def test_an_unreachable_moma_keeps_the_exception_out_of_the_body(client, monkeyp
     assert isinstance(entry["exc_info"], httpx.ConnectError)
 
 
+# (method, path, name in details.source, repository name, names an item)
 FORWARDING_ROUTES = [
-    ("POST", "/cross-dataset-discovery/search", "Cross-Dataset Discovery"),
-    ("POST", "/in-dataset-discovery/text2sql", "In-Dataset Discovery (text2sql)"),
-    ("POST", "/in-dataset-discovery/explore", "In-Dataset Discovery (explore)"),
-    ("POST", "/query-disambiguation", "Query Disambiguation"),
-    ("POST", "/dataset-recsys/recommend", "Dataset Recommendation System"),
-    ("POST", "/dataset-linking/register", "MoMa"),
-    ("GET", "/dataset-linking/link1", "MoMa"),
-    ("DELETE", "/dataset-linking/link1", "MoMa"),
-    ("GET", "/dataset-linking/list/d1", "MoMa"),
+    (
+        "POST",
+        "/cross-dataset-discovery/search",
+        "Cross-Dataset Discovery",
+        "cross-dataset-discovery",
+        False,
+    ),
+    (
+        "POST",
+        "/in-dataset-discovery/text2sql",
+        "In-Dataset Discovery (text2sql)",
+        "in-dataset-discovery",
+        False,
+    ),
+    (
+        "POST",
+        "/in-dataset-discovery/explore",
+        "In-Dataset Discovery (explore)",
+        "in-dataset-discovery",
+        False,
+    ),
+    (
+        "POST",
+        "/query-disambiguation",
+        "Query Disambiguation",
+        "dg-query-disambiguation",
+        False,
+    ),
+    (
+        "POST",
+        "/dataset-recsys/recommend",
+        "Dataset Recommendation System",
+        "dataset-recsys",
+        False,
+    ),
+    ("POST", "/dataset-linking/register", "MoMa", "moma-management", True),
+    ("GET", "/dataset-linking/link1", "MoMa", "moma-management", True),
+    ("DELETE", "/dataset-linking/link1", "MoMa", "moma-management", True),
+    ("GET", "/dataset-linking/list/d1", "MoMa", "moma-management", True),
 ]
-# On these lookups MoMa's 404 means the item does not exist: the caller's
-# 404, not a failed service. Elsewhere a 404 means a wrong service URL.
-NOT_FOUND = {
-    ("GET", "/dataset-linking/link1"): "Dataset linking element link1 not found",
-    ("DELETE", "/dataset-linking/link1"): "Dataset linking element link1 not found",
-    ("GET", "/dataset-linking/list/d1"): "Dataset with ID d1 not found",
-}
+ITEM_ROUTES = [r for r in FORWARDING_ROUTES if r[4]]
 
 
-@pytest.mark.parametrize(
-    "method, path, source, upstream_status, api_status",
-    [
-        (method, path, source, upstream_status, api_status)
-        for method, path, source in FORWARDING_ROUTES
-        for upstream_status, api_status in [
-            (400, 400),
-            (401, 401),
-            (403, 403),
-            (404, 502),
-            (500, 502),
-        ]
-        if not (upstream_status == 404 and (method, path) in NOT_FOUND)
-    ],
-)
-def test_a_forwarded_service_error_reports_the_upstream_status(
-    client, monkeypatch, method, path, source, upstream_status, api_status
-):
-    monkeypatch.setattr(
-        httpx.AsyncClient,
-        method.lower(),
-        _answer(upstream_status, json={"error": "query rejected by db.internal"}),
-    )
+def _forward(client, method, path):
     request_body = None
     if path.startswith("/in-dataset-discovery/"):
         request_body = json.loads((TEXT2SQL / "in-dataset-request.json").read_text())
@@ -220,62 +223,134 @@ def test_a_forwarded_service_error_reports_the_upstream_status(
         )
     elif method == "POST":
         request_body = CDD_REQUEST
+    return client.request(method, f"/api/v1{path}", json=request_body, headers=TOKEN)
 
-    with capture_logs() as logs:
-        response = client.request(
-            method, f"/api/v1{path}", json=request_body, headers=TOKEN
-        )
 
-    assert response.status_code == api_status
-    body = response.json()
-    assert body["code"] == api_status
-    assert body["correlationId"] == response.headers["x-tracking-correlation"]
-    details = {"source": source, "statusCode": upstream_status}
+def _details(name, path, upstream_status):
+    details = {"source": name, "statusCode": upstream_status}
     if path == "/dataset-linking/list/d1":
         details["dataset_id"] = "d1"
-    assert body["details"] == details
-    assert "db.internal" not in response.text
-    assert any("db.internal" in e.get("response_text", "") for e in logs)
+    return details
 
 
-@pytest.mark.parametrize("method, path", list(NOT_FOUND))
-def test_a_missing_dataset_linking_item_answers_404(client, monkeypatch, method, path):
-    monkeypatch.setattr(
-        httpx.AsyncClient,
-        method.lower(),
-        _answer(404, json={"error": "no such node in db.internal"}),
-    )
-
-    response = client.request(method, f"/api/v1{path}", headers=TOKEN)
-
-    assert response.status_code == 404
-    body = response.json()
-    assert body["code"] == 404
-    assert body["error"] == NOT_FOUND[(method, path)]
-    assert "details" not in body
-    assert body["correlationId"] == response.headers["x-tracking-correlation"]
-    assert "db.internal" not in response.text
-
-
-# MoMa answers a path it does not serve with 404 and ROUTE_NOT_FOUND: then our
-# MoMa URL is wrong, a failed service, not a missing item.
-@pytest.mark.parametrize("method, path", list(NOT_FOUND))
-def test_a_lookup_on_a_path_moma_does_not_serve_answers_502(
-    client, monkeypatch, method, path
+# A refusal (the caller's fault) answers 424; a service that broke, or could
+# not be used, answers 502. A 404 refuses only on a route that names an item.
+@pytest.mark.parametrize(
+    "method, path, name, repo, upstream_status, api_status",
+    [
+        (method, path, name, repo, upstream_status, api_status)
+        for method, path, name, repo, item in FORWARDING_ROUTES
+        for upstream_status, api_status in [
+            (400, 424),
+            (401, 502),
+            (403, 424),
+            (404, 424 if item else 502),
+            (409, 424),
+            (422, 424),
+            (500, 502),
+            (503, 502),
+        ]
+    ],
+)
+def test_a_called_service_error_answers_by_whose_fault_it_is(
+    client, monkeypatch, method, path, name, repo, upstream_status, api_status
 ):
     monkeypatch.setattr(
         httpx.AsyncClient,
         method.lower(),
-        _answer(404, json={"source": "moma-management", "code": "ROUTE_NOT_FOUND"}),
+        _answer(upstream_status, json={"error": "query rejected by db.internal"}),
     )
 
-    response = client.request(method, f"/api/v1{path}", headers=TOKEN)
+    with capture_logs() as logs:
+        response = _forward(client, method, path)
+
+    assert response.status_code == api_status
+    body = response.json()
+    message = (
+        f"{name} refused the request."
+        if api_status == 424
+        else f"{name} failed to answer the request."
+    )
+    assert body == {
+        "code": api_status,
+        "error": message,
+        "details": _details(name, path, upstream_status),
+        "source": "data-model-management",
+        "visibility": "system",
+        "message": message,
+        # Not an error object: only what is known about it, never its body.
+        "causes": [
+            {
+                "statusCode": upstream_status,
+                "source": repo,
+                "code": "UPSTREAM_ERROR",
+                "visibility": "system",
+                "message": f"{repo} answered {upstream_status}.",
+            }
+        ],
+        "correlationId": response.headers["x-tracking-correlation"],
+    }
+    assert any("db.internal" in e.get("response_text", "") for e in logs)
+
+
+ORIGIN = {
+    "source": "dg-dataset-profiler",
+    "code": "DATASET_NOT_FOUND",
+    "visibility": "user",
+    "message": "The dataset d1 does not exist or is not accessible.",
+}
+
+
+@pytest.mark.parametrize("method, path, name, repo, item", FORWARDING_ROUTES)
+def test_a_called_service_error_object_is_forwarded_with_its_causes(
+    client, monkeypatch, method, path, name, repo, item
+):
+    received = {
+        "source": repo,
+        "code": "FORBIDDEN",
+        "visibility": "user",
+        "message": "Forbidden: insufficient permissions on the dataset(s) involved.",
+        "correlationId": "c-1",
+        "causes": [{"statusCode": 404, **ORIGIN}],
+    }
+    monkeypatch.setattr(httpx.AsyncClient, method.lower(), _answer(403, json=received))
+
+    response = _forward(client, method, path)
+
+    assert response.status_code == 424
+    assert response.json()["causes"] == [
+        {
+            "statusCode": 403,
+            "source": repo,
+            "code": "FORBIDDEN",
+            "visibility": "user",
+            "message": "Forbidden: insufficient permissions on the dataset(s) involved.",
+            "correlationId": "c-1",
+        },
+        {"statusCode": 404, **ORIGIN},
+    ]
+
+
+# MoMa answers a path it does not serve with 404 and ROUTE_NOT_FOUND, as dev
+# MoMa does: then our MoMa URL is wrong, a failed service, not a missing item.
+@pytest.mark.parametrize("method, path, name, repo, item", ITEM_ROUTES)
+def test_a_path_moma_does_not_serve_answers_502(
+    client, monkeypatch, method, path, name, repo, item
+):
+    moma = {
+        "source": "moma-management",
+        "code": "ROUTE_NOT_FOUND",
+        "visibility": "system",
+        "message": "Not Found",
+    }
+    monkeypatch.setattr(httpx.AsyncClient, method.lower(), _answer(404, json=moma))
+
+    response = _forward(client, method, path)
 
     assert response.status_code == 502
-    details = {"source": "MoMa", "statusCode": 404}
-    if path == "/dataset-linking/list/d1":
-        details["dataset_id"] = "d1"
-    assert response.json()["details"] == details
+    body = response.json()
+    assert body["details"] == _details(name, path, 404)
+    assert body["causes"] == [{"statusCode": 404, **moma}]
 
 
 def test_an_unreachable_login_server_keeps_its_host_out_of_the_body(monkeypatch):
