@@ -17,6 +17,15 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   probe needs a `timeoutSeconds` of 5 or more. A successful health check
   leaves no `request finished` log entry, so the probes do not fill the
   logs; a failed one is logged. No environment variable changes (#112).
+- `orderBy` in `GET /dataset/search` also sorts by `headline`, `size`,
+  `uploadedBy` and `status` (#119).
+
+### Removed
+
+- `orderBy=license` in `GET /dataset/search`, which was never a valid sort
+  field: a request that sends it now gets a 422. Sort by one of `id`,
+  `name`, `headline`, `size`, `version`, `datePublished`, `uploadedBy` or
+  `status` instead (#119).
 
 ### Fixed
 
