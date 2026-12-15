@@ -1942,7 +1942,7 @@ async def execute_and_store(
             json=payload_data,
         )
 
-    if response.status_code >= 400:
+    if not response.is_success:
         raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
@@ -2036,7 +2036,7 @@ async def execute_and_store_query_disambiguation(
             json=payload_data,
         )
 
-    if response.status_code >= 400:
+    if not response.is_success:
         raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
@@ -2129,7 +2129,7 @@ async def execute_and_store_dataset_recommendations(
             json=payload_data,
         )
 
-    if response.status_code >= 400:
+    if not response.is_success:
         raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
@@ -3546,7 +3546,7 @@ async def register_dataset_linking(
             json=payload_data,
         )
 
-    if response.status_code >= 400:
+    if not response.is_success:
         raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
 
     try:
@@ -3590,7 +3590,7 @@ async def get_dataset_linking(
             headers=_service_headers(token),
         )
 
-    if response.status_code >= 400:
+    if not response.is_success:
         raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
 
     try:
@@ -3632,7 +3632,7 @@ async def delete_dataset_linking_elt(
             headers=_service_headers(token),
         )
 
-    if response.status_code >= 400:
+    if not response.is_success:
         raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
 
     return {

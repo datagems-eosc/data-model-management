@@ -34,6 +34,7 @@ answers by whose fault the service says it is.
 | `401`, for a token the API already accepted | `502` |
 | `404` on any other route, or MoMa's `ROUTE_NOT_FOUND` on any route: a path it does not serve | `502` |
 | `5xx` | `502` |
+| A final `3xx`, after following redirects | `502` |
 
 A `424` is a client error: change the request, since repeating it will not
 succeed. A `502` is a server error: the request was fine, and a retry may
@@ -45,9 +46,8 @@ sections 15.5 and 15.6), and the DataGEMS error format, which also answers
 status. `causes` carries its error, as the next section describes; its body
 otherwise stays in the API logs.
 
-In-dataset discovery requires a final upstream `2xx` before it stores the AP
-or runs the query. If the final response is a `3xx`, the API returns
-`502 Bad Gateway` and includes that status in `details.statusCode`.
+The API follows redirects and accepts only a final `2xx` from a called service.
+A final `3xx` answers `502 Bad Gateway`, with that status in `details.statusCode`.
 
 ## Error body
 

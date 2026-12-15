@@ -235,12 +235,14 @@ def _details(name, path, upstream_status):
 
 # A refusal (the caller's fault) answers 424; a service that broke, or could
 # not be used, answers 502. A 404 refuses only on a route that names an item.
+# A final 3xx means the service did not answer the request: 502.
 @pytest.mark.parametrize(
     "method, path, name, repo, upstream_status, api_status",
     [
         (method, path, name, repo, upstream_status, api_status)
         for method, path, name, repo, item in FORWARDING_ROUTES
         for upstream_status, api_status in [
+            (302, 502),
             (400, 424),
             (401, 502),
             (403, 424),
