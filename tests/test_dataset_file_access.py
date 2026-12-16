@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 import duckdb
 import httpx
@@ -84,10 +85,10 @@ def test_a_database_name_is_accepted(name):
 
 
 @pytest.mark.parametrize(
-    "name", ["", "zoo db", "zoo-db", "a.b", "x' AS y (TYPE postgres); COPY"]
+    "name", [None, 42, "", "zoo db", "zoo-db", "a.b", "x' AS y (TYPE postgres); COPY"]
 )
 def test_any_other_database_name_is_refused(name):
-    with pytest.raises(ValueError):
+    with pytest.raises(dataset._QueryRefused):
         dataset._postgres_db_name(name)
 
 
@@ -171,34 +172,284 @@ def test_select_in_a_name_or_a_string_runs(named_select, query, rows):
     assert mixed_query(query, content_url=named_select).values.tolist() == rows
 
 
-# The filter pushdown into each argument's view supports a single SELECT
-# scope only, so a query with a second SELECT is refused as before.
 @pytest.mark.parametrize(
-    ("query", "selects"),
+    ("query", "rows"),
     [
         (
             "SELECT t.a FROM {{arg1}} AS t "
-            "WHERE t.a IN (SELECT u.a FROM {{arg1}} AS u)",
-            2,
+            "WHERE t.a IN (SELECT t.a FROM {{arg1}} AS t WHERE t.a > 1)",
+            [[3]],
         ),
-        ("SELECT t.a FROM {{arg1}} AS t UNION SELECT t.a FROM {{arg1}} AS t", 2),
-        ("WITH s AS (SELECT t.a FROM {{arg1}} AS t) SELECT s.a FROM s", 2),
-        ("SELECT s.a FROM (SELECT t.a FROM {{arg1}} AS t) AS s", 2),
+        (
+            "SELECT t.a FROM {{arg1}} AS t WHERE t.a < 3 "
+            "UNION SELECT t.a FROM {{arg1}} AS t WHERE t.a > 1 ORDER BY a",
+            [[1], [3]],
+        ),
+        (
+            "WITH s AS (SELECT t.a FROM {{arg1}} AS t WHERE t.a = 1) "
+            "SELECT s.a FROM s",
+            [[1]],
+        ),
+        (
+            "WITH csv_0 AS (SELECT 2 AS a) "
+            "SELECT a FROM {{arg1}} UNION ALL SELECT a FROM csv_0 ORDER BY a",
+            [[1], [2], [3]],
+        ),
+        (
+            'WITH s AS (SELECT a FROM "{{arg1}}") SELECT a FROM s ORDER BY a',
+            [[1], [3]],
+        ),
+        (
+            "SELECT s.a FROM (SELECT t.a FROM {{arg1}} AS t WHERE t.a = 3) AS s",
+            [[3]],
+        ),
+        (
+            "SELECT t.a FROM {{arg1}} AS t WHERE EXISTS "
+            "(SELECT 1 FROM {{arg1}} AS u WHERE u.a < t.a)",
+            [[3]],
+        ),
         (
             "SELECT t.a FROM {{arg1}} AS t WHERE t.a > "
             "(SELECT MIN(u.a) FROM {{arg1}} AS u WHERE u.a IN "
             "(SELECT v.a FROM {{arg1}} AS v))",
-            3,
+            [[3]],
         ),
     ],
 )
-def test_a_query_with_a_second_select_is_refused(named_select, query, selects):
-    with pytest.raises(dataset._QueryRefused) as refused:
-        mixed_query(query, content_url=named_select)
-    assert str(refused.value) == (
-        f"Query contains multiple SELECT statements ({selects}). "
-        "Only single SELECT queries are supported for mixed sources."
+def test_a_mixed_query_with_multiple_scopes_returns_the_correct_rows(
+    named_select, query, rows
+):
+    assert mixed_query(query, content_url=named_select).values.tolist() == rows
+
+
+SELF_JOIN = "SELECT x.a AS l, y.a AS r FROM {{arg1}} AS x CROSS JOIN {{arg1}} AS y"
+
+
+# Both sides of a self-join read the same view: a filter on one side must not
+# reach the other.
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        (SELF_JOIN + " WHERE y.a = 3 ORDER BY l", [[1, 3], [3, 3]]),
+        (SELF_JOIN + " WHERE x.a = 1 ORDER BY r", [[1, 1], [1, 3]]),
+        (SELF_JOIN + " WHERE x.a = 1 AND y.a = 3", [[1, 3]]),
+    ],
+)
+def test_a_self_join_keeps_the_rows_of_both_sides(named_select, query, rows):
+    assert mixed_query(query, content_url=named_select).values.tolist() == rows
+
+
+JOIN = "SELECT x.a, z.c FROM {{arg1}} AS x "
+
+
+# A filter pushed into a view runs before the join. On the side an outer or
+# anti join keeps, or on the side it fills with NULL, that changes the rows.
+# The expected rows are what DuckDB returns for the same query on the files.
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        (
+            JOIN + "LEFT JOIN {{arg2}} AS z ON x.a = z.a AND x.a = 3 ORDER BY x.a",
+            [[1, None], [3, None]],
+        ),
+        (
+            JOIN + "LEFT JOIN {{arg2}} AS z ON x.a = z.a AND z.c = 'p' "
+            "WHERE z.c IS NULL ORDER BY x.a",
+            [[3, None]],
+        ),
+        (
+            "SELECT z.a, x.selected FROM {{arg1}} AS x RIGHT JOIN {{arg2}} AS z "
+            "ON x.a = z.a AND z.a = 1 ORDER BY z.a",
+            [[1, "x"], [3, None]],
+        ),
+        (
+            JOIN + "FULL JOIN {{arg2}} AS z ON x.a = z.a AND x.a = 1 "
+            "ORDER BY x.a NULLS LAST",
+            [[1, "p"], [3, None], [None, None]],
+        ),
+        (
+            "SELECT x.a FROM {{arg1}} AS x ANTI JOIN {{arg2}} AS z "
+            "ON x.a = z.a AND x.a = 3",
+            [[1]],
+        ),
+        (
+            "SELECT x.a FROM {{arg1}} AS x SEMI JOIN {{arg2}} AS z "
+            "ON x.a = z.a AND x.a = 3",
+            [[3]],
+        ),
+        (
+            JOIN + "JOIN {{arg2}} AS z ON x.a = z.a WHERE x.a = 1 AND z.c = 'p'",
+            [[1, "p"]],
+        ),
+    ],
+)
+def test_a_join_returns_the_rows_duckdb_returns(mount, named_select, query, rows):
+    (mount / "dataset" / "d1" / "z.csv").write_text("a,c\n1,p\n3,\n")
+    result = dataset.execute_query_mixed(
+        {
+            "query": query,
+            "args_map": {
+                "arg1": {"mimeType": "text/csv", "contentUrl": named_select},
+                "arg2": {"mimeType": "text/csv", "contentUrl": "s3://dataset/d1/z.csv"},
+            },
+        }
     )
+
+    # A NULL in a number column comes back as NA: compare it as None.
+    assert result.astype(object).where(result.notna(), None).values.tolist() == rows
+
+
+def test_an_asof_join_matches_the_nearest_row_before_the_filter(mount, named_select):
+    # A filter pushed into the right side would remove the nearest row for
+    # x.a = 3, which would then match z.a = 1 instead. The data holds no NULL:
+    # DuckDB 1.3.1 skips a NULL when it picks the nearest row of a small table.
+    (mount / "dataset" / "d1" / "z.csv").write_text("a,c\n1,p\n3,q\n")
+    result = dataset.execute_query_mixed(
+        {
+            "query": JOIN + "ASOF JOIN {{arg2}} AS z ON x.a >= z.a WHERE z.c = 'p'",
+            "args_map": {
+                "arg1": {"mimeType": "text/csv", "contentUrl": named_select},
+                "arg2": {"mimeType": "text/csv", "contentUrl": "s3://dataset/d1/z.csv"},
+            },
+        }
+    )
+
+    assert result.values.tolist() == [[1, "p"]]
+
+
+# Issue #116: sqlglot's optimizer, which finds the filters to push into the
+# views, refuses queries DuckDB runs. Such a query runs without pushing
+# filters.
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        ("SELECT a FROM {{arg1}} WHERE a > 1", [[3]]),
+        ("SELECT * FROM {{arg1}} AS t WHERE t.a = 3", [[3, "y"]]),
+    ],
+)
+def test_a_query_the_optimizer_refuses_returns_its_rows(named_select, query, rows):
+    assert mixed_query(query, content_url=named_select).values.tolist() == rows
+
+
+# A query over mixed sources is DuckDB SQL. A filter pushed into a source's
+# view is written in that source's SQL: DuckDB's for a CSV file, PostgreSQL's
+# for a table.
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT t.a FROM {{arg1}} AS t WHERE list_contains([3], t.a)",
+        "SELECT t.a FROM {{arg1}} AS t WHERE t.a // 2 = 1",
+    ],
+)
+def test_duckdb_syntax_in_a_filter_on_a_csv_runs(named_select, query):
+    assert mixed_query(query, content_url=named_select).values.tolist() == [[3]]
+
+
+def test_a_filter_pushed_to_postgresql_is_written_in_its_sql():
+    args = {
+        "arg1": {
+            "mimeType": "text/sql",
+            "contentUrl": "db.public.m",
+            "dbConnection": {"name": "db"},
+            "view_name": "pg_0",
+            "alias": "p",
+        }
+    }
+    dataset.write_views_minimal_extraction(
+        'SELECT p."Temp" FROM pg_0 AS p '
+        'WHERE list_contains([1, 2], p.a) AND p.a // 2 = 1 AND p."Temp" > 3',
+        args,
+    )
+
+    pg_sql = (
+        'SELECT * FROM db.public.m WHERE "Temp" > 3 AND DIV("a", 2) = 1 AND '
+        'CASE WHEN "a" IS NULL THEN NULL '
+        'ELSE COALESCE("a" = ANY(ARRAY[1, 2]), FALSE) END'
+    )
+    assert "'" + pg_sql.replace("'", "''") + "'" in args["arg1"]["view"]
+
+
+# PostgreSQL's semantics decide a filter on one of its tables: text compares by
+# the database's collation, where DuckDB compares bytes ('apple' < 'Banana' is
+# true in PostgreSQL with en_US.utf8, false in DuckDB). A filter pushed to
+# PostgreSQL leaves the query DuckDB runs; one pushed into a CSV file's view
+# stays in both.
+def test_postgresql_alone_applies_a_filter_pushed_to_it():
+    args = {
+        "arg1": {
+            "mimeType": "text/sql",
+            "contentUrl": "db.public.m",
+            "dbConnection": {"name": "db"},
+            "view_name": "pg_0",
+            "alias": "p",
+        },
+        "arg2": {
+            "mimeType": "text/csv",
+            "contentUrl": "s3://dataset/d1/x.csv",
+            "view_name": "csv_1",
+            "alias": "c",
+        },
+    }
+    _, query = dataset.write_views_minimal_extraction(
+        "SELECT p.a, c.b FROM pg_0 AS p JOIN csv_1 AS c ON p.a = c.a AND c.b > 1 "
+        "WHERE p.name < 'Banana'",
+        args,
+    )
+
+    assert "WHERE \"name\" < ''Banana''" in args["arg1"]["view"]
+    assert args["arg2"]["view"].endswith(' WHERE "b" > 1;')
+    assert query == (
+        'SELECT "p"."a" AS "a", "c"."b" AS "b" FROM "pg_0" AS "p" '
+        'JOIN "csv_1" AS "c" ON "c"."a" = "p"."a" AND "c"."b" > 1 WHERE TRUE'
+    )
+
+
+@pytest.mark.parametrize("push_filters", [True, False])
+def test_a_table_without_a_connection_node_is_read_from_its_content_url_database(
+    push_filters,
+):
+    # The AP has no dbConnection when the table has no contained_in edge: the
+    # database is then the first part of contentUrl, as when it is attached.
+    args = {
+        "arg1": {
+            "mimeType": "text/sql",
+            "contentUrl": "db.public.m",
+            "dbConnection": None,
+            "view_name": "pg_0",
+            "alias": "p",
+        }
+    }
+    dataset.write_views_minimal_extraction(
+        "SELECT p.a FROM pg_0 AS p WHERE p.a > 1", args, push_filters=push_filters
+    )
+
+    assert re.search(r"postgres_query\(\s*'db',", args["arg1"]["view"])
+
+
+def test_a_pushed_filter_keeps_a_string_that_looks_like_its_alias():
+    args = {
+        "arg1": {
+            "mimeType": "text/sql",
+            "contentUrl": "db.public.m",
+            "dbConnection": {"name": "db"},
+            "view_name": "pg_0",
+            "alias": "p",
+        },
+        "arg2": {
+            "mimeType": "text/csv",
+            "contentUrl": "s3://dataset/d1/x.csv",
+            "view_name": "csv_1",
+            "alias": "c",
+        },
+    }
+    dataset.write_views_minimal_extraction(
+        "SELECT p.a FROM pg_0 AS p JOIN csv_1 AS c ON p.a = c.a "
+        "WHERE p.s = 'a\"p\".b' AND c.s = 'a\"c\".b'",
+        args,
+    )
+
+    assert "WHERE \"s\" = ''a\"p\".b'''" in args["arg1"]["view"]
+    assert args["arg2"]["view"].endswith(' WHERE "s" = \'a"c".b\';')
 
 
 @pytest.fixture
@@ -293,19 +544,91 @@ def polyglot_query(client, monkeypatch, query, content_url):
         ),
         (
             "SELECT t.a FROM {{arg1}} as t UNION SELECT t.b FROM {{arg1}} as t",
+            "/tmp/x.csv",
+            "A CSV contentUrl must be a file under s3://dataset/",
+        ),
+        (
+            "SELECT t.a FROM {{arg1}} as t UNION SELECT t.b FROM {{arg1}} as t; "
+            "SELECT 1",
             "s3://dataset/d1/x.csv",
-            "Query contains multiple SELECT statements (2). "
-            "Only single SELECT queries are supported for mixed sources.",
+            "Only a single SELECT query is supported for mixed sources.",
+        ),
+        (
+            "SELECT FROM WHERE",
+            "s3://dataset/d1/x.csv",
+            "The SQL query has invalid syntax.",
+        ),
+        (
+            "SELECT DATE '2024-01-01' * 2 FROM {{arg1}}",
+            "s3://dataset/d1/x.csv",
+            "The SQL query uses an unsupported operator or operand types "
+            "that the operator does not accept.",
+        ),
+        (
+            "SELECT lower(t.a) FROM {{arg1}} AS t",
+            "s3://dataset/d1/x.csv",
+            "The SQL query contains an unresolved name or incompatible types.",
+        ),
+        # Errors in a filter pushed into a view: DuckDB finds them when it
+        # creates the view.
+        (
+            "SELECT t.a FROM {{arg1}} AS t WHERE t.nope = 1",
+            "s3://dataset/d1/x.csv",
+            "The SQL query contains an unresolved name or incompatible types.",
+        ),
+        (
+            "SELECT t.a FROM {{arg1}} AS t WHERE lower(t.a) = 'x'",
+            "s3://dataset/d1/x.csv",
+            "The SQL query contains an unresolved name or incompatible types.",
         ),
     ],
 )
-def test_a_refused_mixed_query_answers_422_with_its_reason(
+def test_a_refused_mixed_query_answers_400_with_its_reason(
     client, logged_in, mount, monkeypatch, query, content_url, reason
 ):
     response = polyglot_query(client, monkeypatch, query, content_url)
 
-    assert response.status_code == 422
+    assert response.status_code == response.json()["code"] == 400
     assert response.json()["error"] == reason
+
+
+def test_a_csv_type_mismatch_reports_a_safe_reason(
+    client, logged_in, named_select, monkeypatch
+):
+    response = polyglot_query(
+        client,
+        monkeypatch,
+        "SELECT CAST(t.selected AS INTEGER) FROM {{arg1}} AS t",
+        named_select,
+    )
+
+    assert response.status_code == response.json()["code"] == 400
+    assert response.json()["error"] == (
+        "A value in the query or CSV data cannot be converted to the required type."
+    )
+
+
+def test_polyglot_saves_results_for_a_mixed_query_with_multiple_scopes(
+    client, logged_in, named_select, monkeypatch
+):
+    results = []
+
+    def upload_csv(content, dataset_id):
+        results.append(content)
+        return f"s3://results/{dataset_id}", dataset_id
+
+    monkeypatch.setattr(dataset, "upload_csv_to_results", upload_csv)
+    monkeypatch.setattr(dataset, "upload_ap_to_results", lambda *args: None)
+    monkeypatch.setattr(dataset, "store_AP_in_grafeo", lambda ap: None)
+    response = polyglot_query(
+        client,
+        monkeypatch,
+        "WITH s AS (SELECT a FROM {{arg1}}) SELECT a FROM s ORDER BY a",
+        named_select,
+    )
+
+    assert response.status_code == 200
+    assert results == [b"a\n1\n3\n"]
 
 
 def test_a_query_result_needs_a_valid_token(client, monkeypatch):

@@ -53,6 +53,11 @@ otherwise stays in the API logs. When it sent no status, both are left out.
 The API follows redirects and accepts only a final `2xx` from a called service.
 A final `3xx` answers `502 Bad Gateway`, with that status in `details.statusCode`.
 
+`POST /polyglot/query` returns `400` with a reason when it refuses query input.
+Examples include invalid SQL syntax, unsupported SQL operators or operand types, multiple SQL statements in a mixed query, a disallowed CSV path, an invalid database name, and a value that cannot be converted to the required type during a CSV query.
+Missing PostgreSQL configuration and connection failures return a generic `500`.
+When text2sql discovery succeeds and the SQL query fails, its partial-success body (`code: 207`) reports the reason in `content.query_error`.
+
 ## Error body
 
 An unsuccessful response carries a JSON body like this one, from

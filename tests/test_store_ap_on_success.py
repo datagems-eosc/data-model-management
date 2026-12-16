@@ -180,13 +180,35 @@ def test_in_dataset_discovery_rejects_a_final_redirect_before_storage_or_query(
     execute_query.assert_not_awaited()
 
 
-def test_in_dataset_discovery_stores_its_ap_after_a_successful_call(
+def test_in_dataset_discovery_stores_nothing_when_its_query_fails(
     client, monkeypatch, stored, no_query
 ):
+    # As /polyglot/query does: an AP has no field that records a failure, so
+    # a stored AP would read as one that ran.
     path, request, reply = TEXT2SQL
     _reply(monkeypatch, 200, _load(reply))
     response = client.post(path, json=_load(request), headers=TOKEN)
 
     # The query step fails here, which the route reports as 207.
     assert response.json()["code"] == 207
-    assert stored == [_ap_id(_load(request)["ap"])]
+    assert stored == []
+
+
+def test_in_dataset_discovery_stores_the_ap_its_query_ran(client, monkeypatch, stored):
+    # As /polyglot/query does: the AP log records the query that ran, not the
+    # request sent to the service.
+    path, request, reply = TEXT2SQL
+    _reply(monkeypatch, 200, _load(reply))
+    # The executed AP gets its own ID, to tell it from the service's reply.
+    executed_ap = _load(reply)["ap"]
+    for node in executed_ap["nodes"]:
+        if "Analytical_Pattern" in node["labels"]:
+            node["id"] = "executed-ap"
+    executed = dataset.APRequest.model_validate(executed_ap)
+    monkeypatch.setattr(
+        dataset, "execute_query", AsyncMock(return_value=(executed, "s3://results"))
+    )
+    response = client.post(path, json=_load(request), headers=TOKEN)
+
+    assert response.json()["code"] == 200
+    assert stored == ["executed-ap"]

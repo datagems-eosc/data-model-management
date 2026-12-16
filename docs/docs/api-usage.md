@@ -1010,6 +1010,17 @@ The FileObjects are given as inputs of the SQL_Operator in the AP, and we use pl
 
 The output is filled in the AP by adding a path to the generated CSV file in S3, represented as a `FileObject` node (e.g., `s3://data-model-management/results/{result_id}/output.csv`)
 
+A query whose sources are all tables of one PostgreSQL database runs in that database.
+Any other query, over CSV files or over tables of several databases, runs in DuckDB, which reads each source through a view.
+Write such a query in DuckDB's SQL.
+A filter on a single source, in `WHERE` or `ON`, goes into that source's view, so PostgreSQL sends only the rows that match.
+A filter that goes into a PostgreSQL table's view is translated into PostgreSQL's SQL, and PostgreSQL alone applies it, by its own rules.
+Text, for instance, compares by the database's collation in PostgreSQL and by bytes in DuckDB: with `en_US.utf8`, `'apple' < 'Banana'` is true in PostgreSQL and false in DuckDB.
+A filter does not go into its view when the query has more than one scope (a subquery, `UNION` or `WITH`), reads the same source twice, as a self-join does, or has a join other than an inner, cross or semi join, such as `LEFT`, `RIGHT`, `FULL`, `ANTI` or `ASOF`.
+Nor does it when a column is not prefixed with its table or alias, or when the query selects `*`.
+Each PostgreSQL table in such a query is then copied whole into DuckDB, which is slow for a large table.
+DuckDB then applies the filter by its own rules, so a comparison of text can return other rows than when PostgreSQL applies it.
+
 ### POST a query
 ```bash
 curl -X POST -H "Content-Type: application/json" \
