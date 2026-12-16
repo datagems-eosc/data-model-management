@@ -7,6 +7,14 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `POST /polyglot/query` on a CSV file that does not exist answers `400`
+  with the argument, the FileObject's ID and its name, such as `The file of
+  argument arg1, FileObject <id> (data.csv), does not exist.`, where it
+  answered `500`. In-dataset discovery reports the same reason in
+  `content.query_error`. The file's path is only logged (#121).
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

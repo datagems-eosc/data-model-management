@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 import re
 
@@ -5,6 +6,7 @@ import duckdb
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 import dmm_api.resources.security as security
 from dmm_api.main import app
@@ -509,6 +511,7 @@ def test_data_workflow_refuses_a_path(
 
 
 QUERY_MIXED = (Path(__file__).parent / "query" / "query_mixed.json").read_text()
+FILE_OBJECT_ID = "5f0c2a1e-7b3d-4c8e-9a6f-2d1b0e4c7a93"
 
 
 def polyglot_query(client, monkeypatch, query, content_url):
@@ -517,7 +520,14 @@ def polyglot_query(client, monkeypatch, query, content_url):
             "query": query,
             "software": "DuckDB Query Operator",
             "type": "mixed",
-            "args_map": {"arg1": {"mimeType": "text/csv", "contentUrl": content_url}},
+            "args_map": {
+                "arg1": {
+                    "id": FILE_OBJECT_ID,
+                    "mimeType": "text/csv",
+                    "contentUrl": content_url,
+                    "name": content_url.rsplit("/", 1)[-1],
+                }
+            },
         }
 
     # MoMa would supply the query and its sources; no test may reach it.
@@ -581,6 +591,12 @@ def polyglot_query(client, monkeypatch, query, content_url):
             "s3://dataset/d1/x.csv",
             "The SQL query contains an unresolved name or incompatible types.",
         ),
+        (
+            "SELECT t.a FROM {{arg1}} AS t",
+            "s3://dataset/d1/missing.csv",
+            f"The file of argument arg1, FileObject {FILE_OBJECT_ID} (missing.csv), "
+            "does not exist.",
+        ),
     ],
 )
 def test_a_refused_mixed_query_answers_400_with_its_reason(
@@ -590,6 +606,45 @@ def test_a_refused_mixed_query_answers_400_with_its_reason(
 
     assert response.status_code == response.json()["code"] == 400
     assert response.json()["error"] == reason
+
+
+def test_each_query_argument_carries_its_file_object_id(monkeypatch):
+    async def properties(node_id, token):
+        return {"encodingFormat": "text/csv", "contentUrl": "s3://dataset/d1/x.csv"}
+
+    # MoMa would supply each node's properties; no test may reach it.
+    monkeypatch.setattr(dataset, "get_node_properties", properties)
+    ap = dataset.WrappedAPRequest.model_validate_json(QUERY_MIXED).ap
+    query_builder = asyncio.run(dataset.extract_query_from_AP(ap, token="t"))
+
+    assert {name: arg["id"] for name, arg in query_builder["args_map"].items()} == {
+        "arg1": "796fd7f6-0e10-41f0-b524-4ea100b534a6",
+        "arg2": "0a367485-14f2-449f-b76d-e76eecf247c5",
+    }
+
+
+def test_a_missing_csv_file_is_logged_with_where_it_was_looked_for(
+    client, logged_in, mount, monkeypatch
+):
+    with capture_logs() as logs:
+        polyglot_query(
+            client,
+            monkeypatch,
+            "SELECT t.a FROM {{arg1}} AS t",
+            "s3://dataset/d1/no.csv",
+        )
+
+    assert [
+        {k: entry[k] for k in ("argument", "file_object_id", "path")}
+        for entry in logs
+        if entry["event"] == "CSV file not found"
+    ] == [
+        {
+            "argument": "arg1",
+            "file_object_id": FILE_OBJECT_ID,
+            "path": f"{mount}/dataset/d1/no.csv",
+        }
+    ]
 
 
 def test_a_csv_type_mismatch_reports_a_safe_reason(

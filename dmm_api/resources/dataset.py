@@ -2409,6 +2409,23 @@ def execute_query_mixed(query_builder):
                 arg_info["view_name"] = view_name
             elif arg_info.get("mimeType") == "text/csv":
                 has_csv_source = True
+                # The caller can fix a query on a missing file only by knowing
+                # which one it is: name it as the request does, and log where
+                # it was looked for. The path is quoted for SQL; unquote it to
+                # look.
+                local_path = _dataset_csv_path(arg_info.get("contentUrl", ""))
+                if not os.path.isfile(local_path.replace("''", "'")):
+                    logger.warning(
+                        "CSV file not found",
+                        argument=argname,
+                        file_object_id=arg_info.get("id"),
+                        path=local_path,
+                    )
+                    raise _QueryRefused(
+                        f"The file of argument {argname}, FileObject "
+                        f"{arg_info.get('id')} ({arg_info.get('name')}), "
+                        "does not exist."
+                    )
                 view_name = f"csv_{index}"
                 view_map[argname] = view_name
                 arg_info["view_name"] = view_name
@@ -2650,6 +2667,7 @@ async def extract_query_from_AP(ap_payload, token) -> Dict[str, Any]:
         file_object_properties = await get_node_properties(node_id, token=token)
         mimeType = file_object_properties.get("encodingFormat", "")
         args_map[argname] = {
+            "id": node_id,
             "mimeType": mimeType,
             "contentUrl": file_object_properties.get("contentUrl", ""),
             "name": file_object_properties.get("name", ""),
