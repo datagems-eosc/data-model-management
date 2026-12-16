@@ -2226,6 +2226,12 @@ def _execute_duckdb_query(connection, query, parameters=None, *, has_csv_source=
     except (duckdb.BinderException, duckdb.CatalogException) as e:
         # DuckDB reports symbolic operators as functions in these diagnostics.
         # Inspect the diagnostic prefix and return only a fixed public message.
+        # The pattern follows DuckDB's message text, which is not a stable
+        # interface: after a DuckDB upgrade, recheck it. If it stops matching,
+        # an operator error falls back to the generic binder or catalog reason.
+        # Only the binder case runs against real DuckDB in the tests
+        # (test_a_refused_mixed_query_answers_400_with_its_reason); the catalog
+        # case is checked against a hand-written message.
         if re.match(
             r"""(?:Binder Error: (?:No function matches the given name and argument types """
             r"""|Could not choose a best candidate function for the function call )"""
