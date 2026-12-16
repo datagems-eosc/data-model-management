@@ -1012,9 +1012,11 @@ The output is filled in the AP by adding a path to the generated CSV file in S3,
 
 A query whose sources are all tables of one PostgreSQL database runs in that database.
 Any other query, over CSV files or over tables of several databases, runs in DuckDB, which reads each source through a view.
+Write such a query in DuckDB's SQL.
 A filter on a single source, in `WHERE` or `ON`, goes into that source's view, so PostgreSQL sends only the rows that match.
-It does not when the query has more than one scope (a subquery, `UNION` or `WITH`), reads the same source twice, as a self-join does, or has a `LEFT`, `RIGHT`, `FULL` or `ANTI` join.
-Nor does it when a column is not prefixed with its table or alias, when the query selects `*`, or when it uses syntax only DuckDB knows, such as `//`.
+A filter that goes into a PostgreSQL table's view is translated into PostgreSQL's SQL.
+It does not go into the view when the query has more than one scope (a subquery, `UNION` or `WITH`), reads the same source twice, as a self-join does, or has a `LEFT`, `RIGHT`, `FULL` or `ANTI` join.
+Nor does it when a column is not prefixed with its table or alias, or when the query selects `*`.
 Each PostgreSQL table in such a query is then copied whole into DuckDB, which is slow for a large table.
 
 ### POST a query

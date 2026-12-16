@@ -313,6 +313,39 @@ def test_a_query_the_optimizer_refuses_returns_its_rows(named_select, query, row
     assert mixed_query(query, content_url=named_select).values.tolist() == rows
 
 
+# A query over mixed sources is DuckDB SQL. A filter pushed into a source's
+# view is written in that source's SQL: DuckDB's for a CSV file, PostgreSQL's
+# for a table.
+def test_a_duckdb_function_in_a_filter_on_a_csv_runs(named_select):
+    query = "SELECT t.a FROM {{arg1}} AS t WHERE list_contains([3], t.a)"
+
+    assert mixed_query(query, content_url=named_select).values.tolist() == [[3]]
+
+
+def test_a_filter_pushed_to_postgresql_is_written_in_its_sql():
+    args = {
+        "arg1": {
+            "mimeType": "text/sql",
+            "contentUrl": "db.public.m",
+            "dbConnection": {"name": "db"},
+            "view_name": "pg_0",
+            "alias": "p",
+        }
+    }
+    dataset.write_views_minimal_extraction(
+        'SELECT p."Temp" FROM pg_0 AS p '
+        'WHERE list_contains([1, 2], p.a) AND p.a // 2 = 1 AND p."Temp" > 3',
+        args,
+    )
+
+    pg_sql = (
+        'SELECT * FROM db.public.m WHERE "Temp" > 3 AND DIV("a", 2) = 1 AND '
+        'CASE WHEN "a" IS NULL THEN NULL '
+        'ELSE COALESCE("a" = ANY(ARRAY[1, 2]), FALSE) END'
+    )
+    assert "'" + pg_sql.replace("'", "''") + "'" in args["arg1"]["view"]
+
+
 @pytest.fixture
 def client():
     yield TestClient(app)

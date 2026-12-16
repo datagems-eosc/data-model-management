@@ -75,8 +75,12 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   clause was applied to a source before the join (#115).
 - A mixed-source query, from `POST /polyglot/query` or from in-dataset
   discovery, no longer fails when a column is not prefixed with its table or
-  alias, when it selects `*`, or when it uses `//`: it runs without pushing
-  its filters into the sources (#116, #115).
+  alias, or when it selects `*`: it runs without pushing its filters into the
+  sources (#116, #115).
+- A mixed-source query whose filter uses DuckDB syntax, such as
+  `list_contains` or `//`, no longer fails: a filter pushed into a source is
+  translated into that source's SQL, DuckDB's for a CSV file and
+  PostgreSQL's for a table (#115).
 
 ## [0.4.8] - 2026-12-03
 

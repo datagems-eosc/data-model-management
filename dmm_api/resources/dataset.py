@@ -2412,9 +2412,9 @@ def execute_query_mixed(query_builder):
                     processed_query, args_map
                 )
             except SqlglotError as e:
-                # sqlglot's optimizer refuses queries DuckDB runs: unqualified
-                # columns (it resolves them only from a schema), SELECT *, and
-                # DuckDB-only syntax such as //. DuckDB runs them unchanged.
+                # sqlglot's optimizer refuses queries DuckDB runs, such as
+                # unqualified columns (it resolves them only from a schema) and
+                # SELECT *. DuckDB runs them unchanged.
                 logger.warning("Filter pushdown skipped", error=str(e))
                 push_filters = False
         if not push_filters:
@@ -3388,7 +3388,7 @@ def fetch_rels_by_ids(rel_ids: List[int], txId=None) -> Dict[int, dict]:
 def extract_alias(sql, args_map):
     args_map = args_map
 
-    parsed = sqlglot.parse_one(sql)
+    parsed = sqlglot.parse_one(sql, read="duckdb")
 
     # Reverse view_map for quick lookup: view_name → argname
     reverse_view_map = {}
@@ -3437,17 +3437,22 @@ def write_views_minimal_extraction(
 ):
     filters_by_table = {}
     if push_filters:
-        optimized = optimize(sqlglot.parse_one(query))
+        # The query is DuckDB SQL. Only parsing and writing name the dialect:
+        # optimizing with DuckDB's would lowercase quoted identifiers, which
+        # PostgreSQL reads as written.
+        optimized = optimize(sqlglot.parse_one(query, read="duckdb"))
         filters_by_table = extract_filters_per_tables(optimized)
-        query = optimized.sql()
+        query = optimized.sql(dialect="duckdb")
 
     for argname, arg_info in args_maps.items():
         alias = arg_info.get("alias", argname)
         view_name = arg_info.get("view_name", argname)
         conds = filters_by_table.get(alias, [])
+        # Each filter is written in the SQL of the source it is pushed to.
+        dialect = "postgres" if arg_info.get("mimeType") == "text/sql" else "duckdb"
         where = ""
         if conds:
-            where_clause = " AND ".join(c for c in conds).replace(
+            where_clause = " AND ".join(c.sql(dialect=dialect) for c in conds).replace(
                 f'"{arg_info.get("alias")}".', ""
             )
             where = f" WHERE {where_clause}"
@@ -3487,7 +3492,7 @@ def extract_filters_per_tables(tree):
                     logger.debug(
                         "SQL condition", condition=condition.sql(), table=table
                     )
-                    filters[table].append(condition.sql())
+                    filters[table].append(condition)
     # JOIN filters
     for join in tree.find_all(exp.Join):
         on = join.args.get("on")
@@ -3501,7 +3506,7 @@ def extract_filters_per_tables(tree):
                         logger.debug(
                             "SQL join condition", condition=cond.sql(), table=t
                         )
-                        filters[t].append(cond.sql())
+                        filters[t].append(cond)
     return filters
 
 
