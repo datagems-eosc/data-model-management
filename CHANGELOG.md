@@ -7,6 +7,20 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- While a query from `POST /polyglot/query` or in-dataset discovery runs,
+  the service answers other requests, the health routes included: the
+  query runs in a worker thread, where it held up the whole process.
+  Queries still run one at a time. Deployments can now give the pod a
+  liveness probe on `GET /api/v1/health` without a long query getting it
+  restarted. No environment variable changes (#121).
+- `POST /polyglot/query` on a CSV file that does not exist answers `400`
+  with the argument, the FileObject's ID and its name, such as `The file of
+  argument arg1, FileObject <id> (data.csv), does not exist.`, where it
+  answered `500`. In-dataset discovery reports the same reason in
+  `content.query_error`. The file's path is only logged (#121).
+
 ## [0.5.0] - 2026-12-16
 
 ### Added
