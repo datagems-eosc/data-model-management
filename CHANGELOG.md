@@ -7,6 +7,8 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 ### Added
 
 - `GET /api/v1/health` answers `{"status": "ok", "version": "<version>"}`
@@ -247,7 +249,8 @@ published in 0.4.4.
 Versions up to 0.2.1 have no entries here; their tags and the commit history
 record them.
 
-[Unreleased]: https://github.com/datagems-eosc/data-model-management/compare/v0.4.8...HEAD
+[Unreleased]: https://github.com/datagems-eosc/data-model-management/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/datagems-eosc/data-model-management/compare/v0.4.8...v0.5.0
 [0.4.8]: https://github.com/datagems-eosc/data-model-management/compare/v0.4.7...v0.4.8
 [0.4.7]: https://github.com/datagems-eosc/data-model-management/compare/v0.4.6...v0.4.7
 [0.4.6]: https://github.com/datagems-eosc/data-model-management/compare/v0.4.5...v0.4.6
