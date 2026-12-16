@@ -88,7 +88,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   (#115).
 - In-dataset discovery stores in the AP log the AP of the query it ran, as
   `POST /polyglot/query` does, instead of the request it forwarded. When
-  the query fails, it still stores the request (#115).
+  the query fails, it stores no AP, as `POST /polyglot/query` does (#115).
 
 ## [0.4.8] - 2026-12-03
 

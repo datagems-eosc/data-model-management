@@ -2968,13 +2968,11 @@ async def execute_and_store_idd(
             query_error = str(e.detail)
         else:
             query_error = "Failed to execute query"
-        # The discovery succeeded but no query ran: record the discovery.
-        try:
-            store_AP_in_grafeo(ap)
-        except Exception as store_error:
-            logger.warning(
-                "AP storage failed", service=service["name"], error=str(store_error)
-            )
+        # As /polyglot/query does, store no AP: an AP has no field that records
+        # a failure, so a stored one would read as a query that ran. The error
+        # log entry above records the attempt under the correlation ID.
+        # TODO: once the AP format has a status for the task or the pattern,
+        # agreed with the other DataGEMS partners, store the AP marked failed.
         # Build a partial success envelope
         return APResponseSuccessEnvelope(
             code=status.HTTP_207_MULTI_STATUS,  # or 200 if you prefer

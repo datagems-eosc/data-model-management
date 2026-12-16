@@ -180,16 +180,18 @@ def test_in_dataset_discovery_rejects_a_final_redirect_before_storage_or_query(
     execute_query.assert_not_awaited()
 
 
-def test_in_dataset_discovery_stores_its_ap_after_a_successful_call(
+def test_in_dataset_discovery_stores_nothing_when_its_query_fails(
     client, monkeypatch, stored, no_query
 ):
+    # As /polyglot/query does: an AP has no field that records a failure, so
+    # a stored AP would read as one that ran.
     path, request, reply = TEXT2SQL
     _reply(monkeypatch, 200, _load(reply))
     response = client.post(path, json=_load(request), headers=TOKEN)
 
     # The query step fails here, which the route reports as 207.
     assert response.json()["code"] == 207
-    assert stored == [_ap_id(_load(request)["ap"])]
+    assert stored == []
 
 
 def test_in_dataset_discovery_stores_the_ap_its_query_ran(client, monkeypatch, stored):
