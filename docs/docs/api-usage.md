@@ -1010,6 +1010,12 @@ The FileObjects are given as inputs of the SQL_Operator in the AP, and we use pl
 
 The output is filled in the AP by adding a path to the generated CSV file in S3, represented as a `FileObject` node (e.g., `s3://data-model-management/results/{result_id}/output.csv`)
 
+A query whose sources are all tables of one PostgreSQL database runs in that database.
+Any other query, over CSV files or over tables of several databases, runs in DuckDB, which reads each source through a view.
+A filter on a single source, in `WHERE` or `ON`, goes into that source's view, so PostgreSQL sends only the rows that match.
+It does not when the query has more than one scope (a subquery, `UNION` or `WITH`), reads the same source twice, as a self-join does, or has a `LEFT`, `RIGHT`, `FULL` or `ANTI` join.
+Each PostgreSQL table in such a query is then copied whole into DuckDB, which is slow for a large table.
+
 ### POST a query
 ```bash
 curl -X POST -H "Content-Type: application/json" \
