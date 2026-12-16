@@ -306,7 +306,6 @@ def test_a_join_returns_the_rows_duckdb_returns(mount, named_select, query, rows
     [
         ("SELECT a FROM {{arg1}} WHERE a > 1", [[3]]),
         ("SELECT * FROM {{arg1}} AS t WHERE t.a = 3", [[3, "y"]]),
-        ("SELECT t.a FROM {{arg1}} AS t WHERE t.a // 2 = 1", [[3]]),
     ],
 )
 def test_a_query_the_optimizer_refuses_returns_its_rows(named_select, query, rows):
@@ -316,9 +315,14 @@ def test_a_query_the_optimizer_refuses_returns_its_rows(named_select, query, row
 # A query over mixed sources is DuckDB SQL. A filter pushed into a source's
 # view is written in that source's SQL: DuckDB's for a CSV file, PostgreSQL's
 # for a table.
-def test_a_duckdb_function_in_a_filter_on_a_csv_runs(named_select):
-    query = "SELECT t.a FROM {{arg1}} AS t WHERE list_contains([3], t.a)"
-
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT t.a FROM {{arg1}} AS t WHERE list_contains([3], t.a)",
+        "SELECT t.a FROM {{arg1}} AS t WHERE t.a // 2 = 1",
+    ],
+)
+def test_duckdb_syntax_in_a_filter_on_a_csv_runs(named_select, query):
     assert mixed_query(query, content_url=named_select).values.tolist() == [[3]]
 
 
