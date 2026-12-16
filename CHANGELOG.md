@@ -70,9 +70,9 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - A mixed-source query that reads the same source twice in one `SELECT`,
   such as a self-join, no longer loses rows: a filter on one side was also
   applied to the other (#115).
-- A mixed-source query with a `LEFT`, `RIGHT`, `FULL` or `ANTI` join no
-  longer loses rows or returns extra ones: a filter in its `ON` or `WHERE`
-  clause was applied to a source before the join (#115).
+- A mixed-source query with a `LEFT`, `RIGHT`, `FULL`, `ANTI` or `ASOF`
+  join no longer loses rows or returns extra ones: a filter in its `ON` or
+  `WHERE` clause was applied to a source before the join (#115).
 - A mixed-source query, from `POST /polyglot/query` or from in-dataset
   discovery, no longer fails when a column is not prefixed with its table or
   alias, or when it selects `*`: it runs without pushing its filters into the

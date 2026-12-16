@@ -298,6 +298,24 @@ def test_a_join_returns_the_rows_duckdb_returns(mount, named_select, query, rows
     assert result.astype(object).where(result.notna(), None).values.tolist() == rows
 
 
+def test_an_asof_join_matches_the_nearest_row_before_the_filter(mount, named_select):
+    # A filter pushed into the right side would remove the nearest row for
+    # x.a = 3, which would then match z.a = 1 instead. The data holds no NULL:
+    # DuckDB 1.3.1 skips a NULL when it picks the nearest row of a small table.
+    (mount / "dataset" / "d1" / "z.csv").write_text("a,c\n1,p\n3,q\n")
+    result = dataset.execute_query_mixed(
+        {
+            "query": JOIN + "ASOF JOIN {{arg2}} AS z ON x.a >= z.a WHERE z.c = 'p'",
+            "args_map": {
+                "arg1": {"mimeType": "text/csv", "contentUrl": named_select},
+                "arg2": {"mimeType": "text/csv", "contentUrl": "s3://dataset/d1/z.csv"},
+            },
+        }
+    )
+
+    assert result.values.tolist() == [[1, "p"]]
+
+
 # Issue #116: sqlglot's optimizer, which finds the filters to push into the
 # views, refuses queries DuckDB runs. Such a query runs without pushing
 # filters.
