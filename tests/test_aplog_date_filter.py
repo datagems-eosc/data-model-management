@@ -62,7 +62,7 @@ def grafeo(monkeypatch):
         ),
         (
             {"userId": "u1", "startDate": "2026-03-01"},
-            f"u.id IN ['u1'] AND {DATED} "
+            f'u.id IN ["u1"] AND {DATED} '
             "AND substring(t.startTime, 0, 10) >= '2026-03-01'",
         ),
     ],

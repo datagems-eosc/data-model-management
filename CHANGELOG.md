@@ -17,6 +17,48 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   probe needs a `timeoutSeconds` of 5 or more. A successful health check
   leaves no `request finished` log entry, so the probes do not fill the
   logs; a failed one is logged. No environment variable changes (#112).
+- `orderBy` in `GET /dataset/search` also sorts by `headline`, `size`,
+  `uploadedBy` and `status` (#119).
+
+### Removed
+
+- `orderBy=license` in `GET /dataset/search`, which was never a valid sort
+  field: a request that sends it now gets a 422. Sort by one of `id`,
+  `name`, `headline`, `size`, `version`, `datePublished`, `uploadedBy` or
+  `status` instead (#119).
+
+### Fixed
+
+- `GET /api/v1/aplog/search` writes its `userId`, `datasetId` and
+  `fileObjectId` values into the query with Cypher's string escaping
+  instead of Python's (#113).
+
+### Changed
+
+- Cross-dataset discovery, in-dataset discovery, query disambiguation,
+  dataset recommendations and dataset linking no longer pass on the status of
+  the service they call when it fails. They answer `424 Failed Dependency`
+  when it refused the request (its `400`, `403`, `409` or `422`, or MoMa's own
+  `404` for a dataset-linking item), `502` when it failed or answered in a way
+  the API cannot use (its `401`, a `5xx`, a final `3xx`, any other `404`),
+  `503` when it could not be reached and `504` when it did not answer in time,
+  where an unreachable or slow service gave `500`. Clients that acted on a
+  `400`, `401`, `403` or `404` from these routes read the called service's
+  status in `details.statusCode`, and treat a `424` as a request to change,
+  not to retry. No environment variable changes (#114).
+- The error bodies of these routes add the fields of the DataGEMS common error
+  format: `source`, `visibility`, `message`, and `causes`, the errors the
+  called service returned, closest first. Their `error` text changes to
+  say what went wrong, such as `MoMa refused the request.` The `503` body of
+  `GET /api/v1/dataset-linking/list/{dataset_id}` no longer has
+  `details.request_error_type`. "Status & Error Codes" in the documentation
+  describes both (#114).
+
+### Fixed
+
+- In-dataset discovery no longer stores the AP in Grafeo or runs the query
+  when the service it calls gives a final `3xx`; it stores and runs them only
+  after a `2xx` (#114).
 
 ### Fixed
 

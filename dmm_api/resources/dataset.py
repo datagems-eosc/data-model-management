@@ -141,10 +141,180 @@ class APlogSuccessEnvelope(BaseModel):
     total: Optional[int] = None
 
 
+SERVICE_SOURCE = "data-model-management"
+
+
 class ErrorEnvelope(BaseModel):
     code: int
     error: str
     details: Optional[Dict[str, Any]] = None
+    # The platform's common error format (datagems-eosc/dg-feature-tracking#9),
+    # so far on the errors of called services only. `code` keeps the HTTP
+    # status that clients already read.
+    source: str | None = None
+    visibility: str | None = None
+    message: str | None = None
+    causes: list[dict[str, Any]] | None = None
+
+
+# A called service that answers one of these refused the request: the
+# caller's fault, so a 4xx. Any other error status means it broke or could
+# not be used (its 401 is for a token this service already accepted): a 5xx.
+_REFUSALS = {
+    status.HTTP_400_BAD_REQUEST,
+    status.HTTP_403_FORBIDDEN,
+    status.HTTP_409_CONFLICT,
+    status.HTTP_422_UNPROCESSABLE_ENTITY,
+}
+
+
+def _error_object(response: httpx.Response) -> dict[str, Any] | None:
+    """The called service's error, if its body is one in the common format."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    code = body.get("code")
+    if not (
+        isinstance(body.get("source"), str)
+        and isinstance(code, (str, int))
+        and not isinstance(code, bool)
+        and body.get("visibility") in ("user", "system")
+        and isinstance(body.get("message"), str)
+    ):
+        return None
+    return body
+
+
+def _causes(
+    response: httpx.Response, error: dict[str, Any] | None, source: str
+) -> list[dict[str, Any]]:
+    """The errors received from a called service, closest first.
+
+    Its error object, with the status of its response and without its own
+    causes, then those causes unchanged. A body that is not an error object
+    may carry internal details, so only what is known about it is kept.
+    """
+    if error is None:
+        return [
+            {
+                "statusCode": response.status_code,
+                "source": source,
+                "code": "UPSTREAM_ERROR",
+                "visibility": "system",
+                "message": f"{source} answered {response.status_code}.",
+            }
+        ]
+    entry = {k: v for k, v in error.items() if k != "causes"}
+    # The status is the one observed on the response, whatever the body says.
+    entry["statusCode"] = response.status_code
+    received = error.get("causes")
+    received = (
+        [c for c in received if isinstance(c, dict)]
+        if isinstance(received, list)
+        else []
+    )
+    return [entry, *received]
+
+
+def _upstream_http_error(
+    response: httpx.Response,
+    service_name: str,
+    source: str,
+    *,
+    dataset_id: str | None = None,
+    item_route: bool = False,
+) -> HTTPException:
+    """Map a called service's error answer to this API's status and body.
+
+    `item_route`: the request names an item the service stores, so a 404
+    in the service's own error format means the item does not exist. Any
+    other 404 means a wrong service URL: on any other route, MoMa's
+    ROUTE_NOT_FOUND, or a body not in that format, which may come from a
+    proxy in front of the service rather than from the service.
+    """
+    upstream_status = response.status_code
+    error = _error_object(response)
+    refused = upstream_status in _REFUSALS or (
+        upstream_status == status.HTTP_404_NOT_FOUND
+        and item_route
+        and error is not None
+        and error["code"] != "ROUTE_NOT_FOUND"
+    )
+    if refused:
+        api_status = status.HTTP_424_FAILED_DEPENDENCY
+        message = f"{service_name} refused the request."
+    else:
+        api_status = status.HTTP_502_BAD_GATEWAY
+        message = f"{service_name} failed to answer the request."
+
+    context = {"dataset_id": dataset_id} if dataset_id is not None else {}
+    logger.error(
+        f"Error from {service_name}",
+        status_code=upstream_status,
+        response_text=response.text,
+        **context,
+    )
+    return HTTPException(
+        status_code=api_status,
+        detail=ErrorEnvelope(
+            code=api_status,
+            error=message,
+            details={"source": service_name, "statusCode": upstream_status, **context},
+            source=SERVICE_SOURCE,
+            visibility="system",
+            message=message,
+            causes=_causes(response, error, source),
+        ).model_dump(exclude_none=True),
+    )
+
+
+# The service answered, but with something that is not an HTTP response this
+# service can use: a broken reply, a body it cannot decode, a redirect loop.
+_UNUSABLE_ANSWERS = (
+    httpx.RemoteProtocolError,
+    httpx.DecodingError,
+    httpx.TooManyRedirects,
+)
+
+
+def _unreachable_error(
+    exc: httpx.RequestError,
+    service_name: str,
+    *,
+    dataset_id: str | None = None,
+) -> HTTPException:
+    """Map a call that got no usable answer to this API's status and body.
+
+    No answer in time is a 504, an unusable answer a 502, and no answer at
+    all a 503. Nothing was received, so there are no causes, and the
+    exception, which can name the host, stays in the log.
+    """
+    if isinstance(exc, httpx.TimeoutException):
+        api_status = status.HTTP_504_GATEWAY_TIMEOUT
+        message = f"{service_name} did not answer in time."
+    elif isinstance(exc, _UNUSABLE_ANSWERS):
+        api_status = status.HTTP_502_BAD_GATEWAY
+        message = f"{service_name} failed to answer the request."
+    else:
+        api_status = status.HTTP_503_SERVICE_UNAVAILABLE
+        message = f"{service_name} could not be reached."
+
+    context = {"dataset_id": dataset_id} if dataset_id is not None else {}
+    logger.error(f"No usable answer from {service_name}", exc_info=True, **context)
+    return HTTPException(
+        status_code=api_status,
+        detail=ErrorEnvelope(
+            code=api_status,
+            error=message,
+            details={"source": service_name, **context},
+            source=SERVICE_SOURCE,
+            visibility="system",
+            message=message,
+        ).model_dump(exclude_none=True),
+    )
 
 
 class DatasetType(str, Enum):
@@ -224,13 +394,15 @@ class DatasetProperty(str, Enum):
     recordSet = "recordSet"  # Special value
 
 
-# TODO: add sorting by Dataset size
 class DatasetOrderBy(str, Enum):
     id = "id"
     name = "name"
-    license = "license"
+    headline = "headline"
+    size = "size"
     version = "version"
     datePublished = "datePublished"
+    uploadedBy = "uploadedBy"
+    status = "status"
 
 
 class DatasetState(str, Enum):
@@ -270,28 +442,36 @@ class _QueryRefused(ValueError):
     """
 
 
+# `source` is the service's repository name, as the platform's error format
+# names a component.
 EXTERNAL_SERVICES = {
     "/cross-dataset-discovery/search": {
         "url": f"{CDD_URL}search-ap/",
         "name": "Cross-Dataset Discovery",
+        "source": "cross-dataset-discovery",
     },
     "/in-dataset-discovery/text2sql": {
         "url": f"{IDD_URL}text2sql4ap",
         "name": "In-Dataset Discovery (text2sql)",
+        "source": "in-dataset-discovery",
     },
     "/in-dataset-discovery/explore": {
         "url": f"{IDD_URL}explore4ap",
         "name": "In-Dataset Discovery (explore)",
+        "source": "in-dataset-discovery",
     },
     "/dataset-recsys/recommend": {
         "url": f"{REC_SYS_URL}recommend/ap",
         "name": "Dataset Recommendation System",
+        "source": "dataset-recsys",
     },
     "/query-disambiguation": {
         "url": f"{QD_URL}query_disambiguation4ap",
         "name": "Query Disambiguation",
+        "source": "dg-query-disambiguation",
     },
 }
+MOMA_SOURCE = "moma-management"
 
 
 async def get_dataset_metadata(
@@ -1802,14 +1982,20 @@ async def execute_and_store(
         )
     ap_obj = APRequest.model_validate(payload_data["ap"])
     payload_data["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.post(
-            service["url"],
-            headers=_service_headers(token),
-            json=payload_data,
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                service["url"],
+                headers=_service_headers(token),
+                json=payload_data,
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, service["name"])
+
+    if not response.is_success:
+        raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
         response_payload = response.json()
@@ -1821,38 +2007,6 @@ async def execute_and_store(
     ap_obj = _store_reply_ap(service["name"], response, response_payload)
     if ap_obj is not None:
         response_payload["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
-
-    # If response is not successful, raise an error with context-aware messages
-    if response.status_code >= 400:
-        logger.error(
-            f"Error from {service['name']}",
-            status_code=response.status_code,
-            response_text=response.text,
-        )
-
-        # Build context-specific error messages based on status code
-        status_messages = {
-            status.HTTP_401_UNAUTHORIZED: "Authentication failed. The token is invalid, expired, or missing.",
-            status.HTTP_403_FORBIDDEN: "Authorization failed. You lack the required role to perform this action.",
-            status.HTTP_424_FAILED_DEPENDENCY: "The service failed to communicate with a required dependency (OIDC provider, database, etc.).",
-            status.HTTP_500_INTERNAL_SERVER_ERROR: "An unexpected error occurred in the service while processing the request.",
-            status.HTTP_503_SERVICE_UNAVAILABLE: "The service is not ready. A core component may have failed during initialization.",
-        }
-
-        context_msg = status_messages.get(response.status_code, "")
-        # The called service's own message stays in the log above.
-        error_message = f"{service['name']} returned error {response.status_code}"
-        if context_msg:
-            error_message = f"{error_message} — {context_msg}"
-
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=ErrorEnvelope(
-                code=response.status_code,
-                error=error_message,
-                details={"source": service["name"], "statusCode": response.status_code},
-            ).model_dump(exclude_none=True),
-        )
 
     return APResponseSuccessEnvelope(
         code=response.status_code,
@@ -1925,14 +2079,20 @@ async def execute_and_store_query_disambiguation(
     ap_obj = APRequest.model_validate(payload_data["ap"])
 
     payload_data["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.post(
-            service["url"],
-            headers=_service_headers(token),
-            json=payload_data,
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                service["url"],
+                headers=_service_headers(token),
+                json=payload_data,
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, service["name"])
+
+    if not response.is_success:
+        raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
         response_payload = response.json()
@@ -1944,38 +2104,6 @@ async def execute_and_store_query_disambiguation(
     ap_obj = _store_reply_ap(service["name"], response, response_payload)
     if ap_obj is not None:
         response_payload["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
-
-    # If response is not successful, raise an error with context-aware messages
-    if response.status_code >= 400:
-        logger.error(
-            f"Error from {service['name']}",
-            status_code=response.status_code,
-            response_text=response.text,
-        )
-
-        # Build context-specific error messages based on status code
-        status_messages = {
-            status.HTTP_401_UNAUTHORIZED: "Authentication failed. The token is invalid, expired, or missing.",
-            status.HTTP_403_FORBIDDEN: "Authorization failed. You lack the required role to perform this action.",
-            status.HTTP_424_FAILED_DEPENDENCY: "The service failed to communicate with a required dependency (OIDC provider, database, etc.).",
-            status.HTTP_500_INTERNAL_SERVER_ERROR: "An unexpected error occurred in the service while processing the request.",
-            status.HTTP_503_SERVICE_UNAVAILABLE: "The service is not ready. A core component may have failed during initialization.",
-        }
-
-        context_msg = status_messages.get(response.status_code, "")
-        # The called service's own message stays in the log above.
-        error_message = f"{service['name']} returned error {response.status_code}"
-        if context_msg:
-            error_message = f"{error_message} — {context_msg}"
-
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=ErrorEnvelope(
-                code=response.status_code,
-                error=error_message,
-                details={"source": service["name"], "statusCode": response.status_code},
-            ).model_dump(exclude_none=True),
-        )
 
     return APResponseSuccessEnvelope(
         code=response.status_code,
@@ -2047,14 +2175,20 @@ async def execute_and_store_dataset_recommendations(
             ).model_dump(exclude_none=True),
         )
 
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.post(
-            service["url"],
-            headers=_service_headers(token),
-            json=payload_data,
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                service["url"],
+                headers=_service_headers(token),
+                json=payload_data,
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, service["name"])
+
+    if not response.is_success:
+        raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
         response_payload = response.json()
@@ -2064,38 +2198,6 @@ async def execute_and_store_dataset_recommendations(
             "content": response.text,
         }
     _store_reply_ap(service["name"], response, response_payload)
-
-    # If response is not successful, raise an error with context-aware messages
-    if response.status_code >= 400:
-        logger.error(
-            f"Error from {service['name']}",
-            status_code=response.status_code,
-            response_text=response.text,
-        )
-
-        # Build context-specific error messages based on status code
-        status_messages = {
-            status.HTTP_401_UNAUTHORIZED: "Authentication failed. The token is invalid, expired, or missing.",
-            status.HTTP_403_FORBIDDEN: "Authorization failed. You lack the required role to perform this action.",
-            status.HTTP_424_FAILED_DEPENDENCY: "The service failed to communicate with a required dependency (OIDC provider, database, etc.).",
-            status.HTTP_500_INTERNAL_SERVER_ERROR: "An unexpected error occurred in the service while processing the request.",
-            status.HTTP_503_SERVICE_UNAVAILABLE: "The service is not ready. A core component may have failed during initialization.",
-        }
-
-        context_msg = status_messages.get(response.status_code, "")
-        # The called service's own message stays in the log above.
-        error_message = f"{service['name']} returned error {response.status_code}"
-        if context_msg:
-            error_message = f"{error_message} — {context_msg}"
-
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=ErrorEnvelope(
-                code=response.status_code,
-                error=error_message,
-                details={"source": service["name"], "statusCode": response.status_code},
-            ).model_dump(exclude_none=True),
-        )
 
     return APResponseSuccessEnvelope(
         code=response.status_code,
@@ -2799,14 +2901,20 @@ async def execute_and_store_idd(
     else:
         payload_data = {"ap": normalized_ap}
 
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.post(
-            service["url"],
-            headers=_service_headers(token),
-            json=payload_data,
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                service["url"],
+                headers=_service_headers(token),
+                json=payload_data,
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, service["name"])
+
+    if not response.is_success:
+        raise _upstream_http_error(response, service["name"], service["source"])
 
     try:
         response_payload = response.json()
@@ -2816,85 +2924,50 @@ async def execute_and_store_idd(
             "content": response.text,
         }
 
-    # If response is not successful, raise an error with context-aware messages
-    if response.status_code >= 400:
-        logger.error(
-            f"Error from {service['name']}",
-            status_code=response.status_code,
-            response_text=response.text,
+    # Record successful discovery before executing its SQL locally.
+    try:
+        store_AP_in_grafeo(ap)
+    except Exception as e:
+        logger.warning("AP storage failed", service=service["name"], error=str(e))
+
+    ## Query execution
+    try:
+        executed_ap, upload_path = await execute_query(
+            WrappedAPRequest(
+                ap=APRequest.model_validate(response_payload.get("ap", {}))
+            ),
+            token=token,
+        )
+        return APResponseSuccessEnvelope(
+            code=status.HTTP_200_OK,
+            message=f"In-Dataset and query executed successfully, results stored at {upload_path}",
+            content={
+                "ap": executed_ap.model_dump(by_alias=True, exclude_defaults=True),
+                "metadata": response_payload.get("metadata", {}),
+            },
         )
 
-        # Build context-specific error messages based on status code
-        status_messages = {
-            status.HTTP_401_UNAUTHORIZED: "Authentication failed. The token is invalid, expired, or missing.",
-            status.HTTP_403_FORBIDDEN: "Authorization failed. You lack the required role to perform this action.",
-            status.HTTP_424_FAILED_DEPENDENCY: "The service failed to communicate with a required dependency (OIDC provider, database, etc.).",
-            status.HTTP_500_INTERNAL_SERVER_ERROR: "An unexpected error occurred in the service while processing the request.",
-            status.HTTP_503_SERVICE_UNAVAILABLE: "The service is not ready. A core component may have failed during initialization.",
-        }
-
-        context_msg = status_messages.get(response.status_code, "")
-        # The called service's own message stays in the log above.
-        error_message = f"{service['name']} returned error {response.status_code}"
-        if context_msg:
-            error_message = f"{error_message} — {context_msg}"
-
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=ErrorEnvelope(
-                code=response.status_code,
-                error=error_message,
-                details={"source": service["name"], "statusCode": response.status_code},
-            ).model_dump(exclude_none=True),
+    except Exception as e:
+        # As in polyglot_query: the query's own errors tell the caller what
+        # to fix; any other error, such as a failed PostgreSQL connection,
+        # can name internal hosts or accounts, so it stays in the log.
+        logger.error("query execution failed after in-dataset discovery", exc_info=True)
+        if isinstance(e, _QueryRefused):
+            query_error = str(e)
+        elif isinstance(e, HTTPException) and 400 <= e.status_code < 500:
+            query_error = str(e.detail)
+        else:
+            query_error = "Failed to execute query"
+        # Build a partial success envelope
+        return APResponseSuccessEnvelope(
+            code=status.HTTP_207_MULTI_STATUS,  # or 200 if you prefer
+            message=f"In-Dataset executed successfully, but query execution failed: {query_error}",
+            content={
+                "ap": response_payload.get("ap", {}),
+                "metadata": response_payload.get("metadata", {}),
+                "query_error": query_error,
+            },
         )
-    else:
-        # Stored only now that the service has answered, so the AP log holds
-        # no analysis that never ran.
-        try:
-            store_AP_in_grafeo(ap)
-        except Exception as e:
-            logger.warning("AP storage failed", service=service["name"], error=str(e))
-
-        ## Query execution
-        try:
-            executed_ap, upload_path = await execute_query(
-                WrappedAPRequest(
-                    ap=APRequest.model_validate(response_payload.get("ap", {}))
-                ),
-                token=token,
-            )
-            return APResponseSuccessEnvelope(
-                code=status.HTTP_200_OK,
-                message=f"In-Dataset and query executed successfully, results stored at {upload_path}",
-                content={
-                    "ap": executed_ap.model_dump(by_alias=True, exclude_defaults=True),
-                    "metadata": response_payload.get("metadata", {}),
-                },
-            )
-
-        except Exception as e:
-            # As in polyglot_query: the query's own errors tell the caller what
-            # to fix; any other error, such as a failed PostgreSQL connection,
-            # can name internal hosts or accounts, so it stays in the log.
-            logger.error(
-                "query execution failed after in-dataset discovery", exc_info=True
-            )
-            if isinstance(e, _QueryRefused):
-                query_error = str(e)
-            elif isinstance(e, HTTPException) and 400 <= e.status_code < 500:
-                query_error = str(e.detail)
-            else:
-                query_error = "Failed to execute query"
-            # Build a partial success envelope
-            return APResponseSuccessEnvelope(
-                code=status.HTTP_207_MULTI_STATUS,  # or 200 if you prefer
-                message=f"In-Dataset executed successfully, but query execution failed: {query_error}",
-                content={
-                    "ap": response_payload.get("ap", {}),
-                    "metadata": response_payload.get("metadata", {}),
-                    "query_error": query_error,
-                },
-            )
 
 
 @router.get("/grafeo/test")
@@ -3192,6 +3265,11 @@ def _is_date(value: str) -> bool:
     return True
 
 
+def _cypher_strings(values: List[str]) -> str:
+    """A Cypher list literal of values, each a double-quoted, escaped string."""
+    return "[" + ", ".join(f'"{escape_cypher_string(v)}"' for v in values) + "]"
+
+
 def get_aps(
     userId: Optional[List[str]] = None,
     startDate: Optional[List[str]] = None,
@@ -3212,7 +3290,7 @@ def get_aps(
     extended_query = []
     cypher = """ MATCH (u:User)-[:request]->(t:Task)-[:is_accomplished_by]->(ap:Analytical_Pattern) """
     if userId:
-        where_clauses.append("u.id IN [" + ", ".join(repr(x) for x in userId) + "]")
+        where_clauses.append(f"u.id IN {_cypher_strings(userId)}")
     # A Task's startTime is the string the client sent, in whatever format, and
     # Grafeo compares a string with date() as null. So the filters compare
     # the date part as text, both ends included, of startTimes that begin
@@ -3233,7 +3311,7 @@ def get_aps(
         ## A FileObject is an input or an output of an Operator
         extended_query.append(f"""
             MATCH (ap)-[:consist_of]->()-[:input|output]->(fo:FileObject)
-            WHERE fo.id IN {fileObjectId}
+            WHERE fo.id IN {_cypher_strings(fileObjectId)}
         """)
 
     if datasetId:
@@ -3243,11 +3321,11 @@ def get_aps(
             WHERE
                 EXISTS {{
                     MATCH (op)-[:input|output]->(ds:Dataset)
-                    WHERE ds.id IN {datasetId}
+                    WHERE ds.id IN {_cypher_strings(datasetId)}
                 }}
                 OR EXISTS {{
                     MATCH (op)-[:input|output]->(fo:FileObject)<-[:distribution]-(ds:Dataset)
-                    WHERE ds.id IN {datasetId}
+                    WHERE ds.id IN {_cypher_strings(datasetId)}
                 }}
         """)
 
@@ -3530,14 +3608,21 @@ async def register_dataset_linking(
 
     ap_obj = APRequest.model_validate(payload_data)
     payload_data = ap_obj.model_dump(by_alias=True)
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.post(
-            url,
-            headers=_service_headers(token),
-            json=payload_data,
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                url,
+                headers=_service_headers(token),
+                json=payload_data,
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, "MoMa")
+
+    if not response.is_success:
+        raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
+
     try:
         response_payload = response.json()
         ap_obj = APRequest.model_validate(response_payload.get("ap", {}))
@@ -3548,38 +3633,6 @@ async def register_dataset_linking(
             "status_code": response.status_code,
             "content": response.text,
         }
-
-    # If response is not successful, raise an error with context-aware messages
-    if response.status_code >= 400:
-        logger.error(
-            "Error from MoMa",
-            status_code=response.status_code,
-            response_text=response.text,
-        )
-
-        # Build context-specific error messages based on status code
-        status_messages = {
-            status.HTTP_401_UNAUTHORIZED: "Authentication failed. The token is invalid, expired, or missing.",
-            status.HTTP_403_FORBIDDEN: "Authorization failed. You lack the required role to perform this action.",
-            status.HTTP_424_FAILED_DEPENDENCY: "The service failed to communicate with a required dependency (OIDC provider, database, etc.).",
-            status.HTTP_500_INTERNAL_SERVER_ERROR: "An unexpected error occurred in the service while processing the request.",
-            status.HTTP_503_SERVICE_UNAVAILABLE: "The service is not ready. A core component may have failed during initialization.",
-        }
-
-        context_msg = status_messages.get(response.status_code, "")
-        # The called service's own message stays in the log above.
-        error_message = f"MoMa returned error {response.status_code}"
-        if context_msg:
-            error_message = f"{error_message} — {context_msg}"
-
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=ErrorEnvelope(
-                code=response.status_code,
-                error=error_message,
-                details={"source": "MoMa", "statusCode": response.status_code},
-            ).model_dump(exclude_none=True),
-        )
 
     return APResponseSuccessEnvelope(
         code=response.status_code,
@@ -3603,13 +3656,20 @@ async def get_dataset_linking(
     """
     url = f"{MOMA_URL}datasets/relationships/{id}"
 
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.get(
-            url,
-            headers=_service_headers(token),
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.get(
+                url,
+                headers=_service_headers(token),
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, "MoMa")
+
+    if not response.is_success:
+        raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
+
     try:
         response_payload = response.json()
 
@@ -3618,38 +3678,6 @@ async def get_dataset_linking(
             "status_code": response.status_code,
             "content": response.text,
         }
-
-    # If response is not successful, raise an error with context-aware messages
-    if response.status_code >= 400:
-        logger.error(
-            "Error from MoMa",
-            status_code=response.status_code,
-            response_text=response.text,
-        )
-
-        # Build context-specific error messages based on status code
-        status_messages = {
-            status.HTTP_401_UNAUTHORIZED: "Authentication failed. The token is invalid, expired, or missing.",
-            status.HTTP_403_FORBIDDEN: "Authorization failed. You lack the required role to perform this action.",
-            status.HTTP_424_FAILED_DEPENDENCY: "The service failed to communicate with a required dependency (OIDC provider, database, etc.).",
-            status.HTTP_500_INTERNAL_SERVER_ERROR: "An unexpected error occurred in the service while processing the request.",
-            status.HTTP_503_SERVICE_UNAVAILABLE: "The service is not ready. A core component may have failed during initialization.",
-        }
-
-        context_msg = status_messages.get(response.status_code, "")
-        # The called service's own message stays in the log above.
-        error_message = f"MoMa returned error {response.status_code}"
-        if context_msg:
-            error_message = f"{error_message} — {context_msg}"
-
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=ErrorEnvelope(
-                code=response.status_code,
-                error=error_message,
-                details={"source": "MoMa", "statusCode": response.status_code},
-            ).model_dump(exclude_none=True),
-        )
 
     return DatasetSuccessEnvelope(
         code=response.status_code,
@@ -3673,45 +3701,19 @@ async def delete_dataset_linking_elt(
     """
     url = f"{MOMA_URL}datasets/relationships/{id}"
 
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-    ) as client:
-        response = await client.delete(
-            url,
-            headers=_service_headers(token),
-        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.delete(
+                url,
+                headers=_service_headers(token),
+            )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, "MoMa")
 
-    # If response is not successful, raise an error with context-aware messages
-    if response.status_code >= 400:
-        logger.error(
-            "Error from MoMa",
-            status_code=response.status_code,
-            response_text=response.text,
-        )
-
-        # Build context-specific error messages based on status code
-        status_messages = {
-            status.HTTP_401_UNAUTHORIZED: "Authentication failed. The token is invalid, expired, or missing.",
-            status.HTTP_403_FORBIDDEN: "Authorization failed. You lack the required role to perform this action.",
-            status.HTTP_424_FAILED_DEPENDENCY: "The service failed to communicate with a required dependency (OIDC provider, database, etc.).",
-            status.HTTP_500_INTERNAL_SERVER_ERROR: "An unexpected error occurred in the service while processing the request.",
-            status.HTTP_503_SERVICE_UNAVAILABLE: "The service is not ready. A core component may have failed during initialization.",
-        }
-
-        context_msg = status_messages.get(response.status_code, "")
-        # The called service's own message stays in the log above.
-        error_message = f"MoMa returned error {response.status_code}"
-        if context_msg:
-            error_message = f"{error_message} — {context_msg}"
-
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=ErrorEnvelope(
-                code=response.status_code,
-                error=error_message,
-                details={"source": "MoMa", "statusCode": response.status_code},
-            ).model_dump(exclude_none=True),
-        )
+    if not response.is_success:
+        raise _upstream_http_error(response, "MoMa", MOMA_SOURCE, item_route=True)
 
     return {
         "code": response.status_code,
@@ -3745,15 +3747,6 @@ async def list_dataset_linking(
                 headers=_service_headers(token),
             )
 
-            if response.status_code == status.HTTP_404_NOT_FOUND:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=ErrorEnvelope(
-                        code=status.HTTP_404_NOT_FOUND,
-                        error=f"Dataset with ID {dataset_id} not found in Neo4j",
-                    ).model_dump(exclude_none=True),
-                )
-
             response.raise_for_status()
             dlelements = response.json()
             logger.info(
@@ -3771,46 +3764,16 @@ async def list_dataset_linking(
                 linked_elements=dlelements,
             )
 
-        except HTTPException:
-            raise
         except httpx.HTTPStatusError as e:
-            logger.error(
-                "MoMa API HTTP error during dataset linking fetch",
+            raise _upstream_http_error(
+                e.response,
+                "MoMa",
+                MOMA_SOURCE,
                 dataset_id=dataset_id,
-                status_code=e.response.status_code,
-                response_text=e.response.text,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_502_BAD_GATEWAY,
-                    error=f"Error from MoMa API: {e.response.status_code}",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "statusCode": e.response.status_code,
-                    },
-                ).model_dump(exclude_none=True),
+                item_route=True,
             )
         except httpx.RequestError as e:
-            logger.error(
-                "MoMa API request error during dataset fetch",
-                dataset_id=dataset_id,
-                timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
-                exc_info=True,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    error="Failed to connect to MoMa API",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "request_error_type": type(e).__name__,
-                    },
-                ).model_dump(exclude_none=True),
-            )
+            raise _unreachable_error(e, "MoMa", dataset_id=dataset_id)
         except Exception:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
