@@ -68,6 +68,9 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - A mixed-source query that reads the same source twice in one `SELECT`,
   such as a self-join, no longer loses rows: a filter on one side was also
   applied to the other.
+- A mixed-source query with a `LEFT`, `RIGHT`, `FULL` or `ANTI` join no
+  longer loses rows or returns extra ones: a filter in its `ON` or `WHERE`
+  clause was applied to a source before the join.
 - `POST /polyglot/query` now returns `400` with a safe reason when it rejects
   query input, including mixed-query refusals that previously returned `422`,
   invalid SQL syntax, unsupported SQL operators or operand types, invalid

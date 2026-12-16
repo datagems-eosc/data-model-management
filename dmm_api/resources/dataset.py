@@ -2395,7 +2395,12 @@ def execute_query_mixed(query_builder):
         args_map = query_builder.get("args_map", {})
         references = [table.name for table in parsed_query.find_all(exp.Table)]
         read_twice = any(references.count(view) > 1 for view in view_map.values())
-        if len(traverse_scope(parsed_query)) > 1 or read_twice:
+        # A filter in a view runs before the join, which changes the rows of
+        # an outer (LEFT, RIGHT, FULL) or ANTI join.
+        outer_join = any(
+            join.side or join.kind == "ANTI" for join in parsed_query.find_all(exp.Join)
+        )
+        if len(traverse_scope(parsed_query)) > 1 or read_twice or outer_join:
             # A shared view cannot carry filters from several scopes, nor from
             # both sides of a self-join. Qualify source references so a CTE
             # cannot shadow a generated view name.

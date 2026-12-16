@@ -238,6 +238,66 @@ def test_a_self_join_keeps_the_rows_of_both_sides(named_select, query, rows):
     assert mixed_query(query, content_url=named_select).values.tolist() == rows
 
 
+JOIN = "SELECT x.a, z.c FROM {{arg1}} AS x "
+
+
+# A filter pushed into a view runs before the join. On the side an outer or
+# anti join keeps, or on the side it fills with NULL, that changes the rows.
+# The expected rows are what DuckDB returns for the same query on the files.
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        (
+            JOIN + "LEFT JOIN {{arg2}} AS z ON x.a = z.a AND x.a = 3 ORDER BY x.a",
+            [[1, None], [3, None]],
+        ),
+        (
+            JOIN + "LEFT JOIN {{arg2}} AS z ON x.a = z.a AND z.c = 'p' "
+            "WHERE z.c IS NULL ORDER BY x.a",
+            [[3, None]],
+        ),
+        (
+            "SELECT z.a, x.selected FROM {{arg1}} AS x RIGHT JOIN {{arg2}} AS z "
+            "ON x.a = z.a AND z.a = 1 ORDER BY z.a",
+            [[1, "x"], [3, None]],
+        ),
+        (
+            JOIN + "FULL JOIN {{arg2}} AS z ON x.a = z.a AND x.a = 1 "
+            "ORDER BY x.a NULLS LAST",
+            [[1, "p"], [3, None], [None, None]],
+        ),
+        (
+            "SELECT x.a FROM {{arg1}} AS x ANTI JOIN {{arg2}} AS z "
+            "ON x.a = z.a AND x.a = 3",
+            [[1]],
+        ),
+        (
+            "SELECT x.a FROM {{arg1}} AS x SEMI JOIN {{arg2}} AS z "
+            "ON x.a = z.a AND x.a = 3",
+            [[3]],
+        ),
+        (
+            JOIN + "JOIN {{arg2}} AS z ON x.a = z.a WHERE x.a = 1 AND z.c = 'p'",
+            [[1, "p"]],
+        ),
+    ],
+)
+def test_a_join_returns_the_rows_duckdb_returns(mount, named_select, query, rows):
+    (mount / "dataset" / "d1" / "z.csv").write_text("a,c\n1,p\n3,\n")
+    result = dataset.execute_query_mixed(
+        {
+            "query": query,
+            "args_map": {
+                "arg1": {"mimeType": "text/csv", "contentUrl": named_select},
+                "arg2": {"mimeType": "text/csv", "contentUrl": "s3://dataset/d1/z.csv"},
+            },
+        }
+    )
+
+    # A NULL in a number column comes back as NA: compare it as None.
+    assert result.astype(object).where(result.notna(), None).values.tolist() == rows
+
+
 @pytest.fixture
 def client():
     yield TestClient(app)
