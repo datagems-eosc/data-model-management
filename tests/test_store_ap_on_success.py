@@ -190,3 +190,18 @@ def test_in_dataset_discovery_stores_its_ap_after_a_successful_call(
     # The query step fails here, which the route reports as 207.
     assert response.json()["code"] == 207
     assert stored == [_ap_id(_load(request)["ap"])]
+
+
+def test_in_dataset_discovery_stores_the_ap_its_query_ran(client, monkeypatch, stored):
+    # As /polyglot/query does: the AP log records the query that ran, not the
+    # request sent to the service.
+    path, request, reply = TEXT2SQL
+    _reply(monkeypatch, 200, _load(reply))
+    executed = dataset.APRequest.model_validate(_load(reply)["ap"])
+    monkeypatch.setattr(
+        dataset, "execute_query", AsyncMock(return_value=(executed, "s3://results"))
+    )
+    response = client.post(path, json=_load(request), headers=TOKEN)
+
+    assert response.json()["code"] == 200
+    assert stored == [_ap_id(_load(reply)["ap"])]

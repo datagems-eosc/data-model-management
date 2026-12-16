@@ -86,6 +86,9 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   filter again after PostgreSQL, comparing bytes instead of by the
   database's collation. PostgreSQL alone now applies a filter pushed to it
   (#115).
+- In-dataset discovery stores in the AP log the AP of the query it ran, as
+  `POST /polyglot/query` does, instead of the request it forwarded. When
+  the query fails, it still stores the request (#115).
 
 ## [0.4.8] - 2026-12-03
 

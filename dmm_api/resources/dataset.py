@@ -2943,12 +2943,6 @@ async def execute_and_store_idd(
             "content": response.text,
         }
 
-    # Record successful discovery before executing its SQL locally.
-    try:
-        store_AP_in_grafeo(ap)
-    except Exception as e:
-        logger.warning("AP storage failed", service=service["name"], error=str(e))
-
     ## Query execution
     try:
         executed_ap, upload_path = await execute_query(
@@ -2957,15 +2951,6 @@ async def execute_and_store_idd(
             ),
             token=token,
         )
-        return APResponseSuccessEnvelope(
-            code=status.HTTP_200_OK,
-            message=f"In-Dataset and query executed successfully, results stored at {upload_path}",
-            content={
-                "ap": executed_ap.model_dump(by_alias=True, exclude_defaults=True),
-                "metadata": response_payload.get("metadata", {}),
-            },
-        )
-
     except Exception as e:
         # As in polyglot_query: the query's own errors tell the caller what
         # to fix; any other error, such as a failed PostgreSQL connection,
@@ -2977,6 +2962,13 @@ async def execute_and_store_idd(
             query_error = str(e.detail)
         else:
             query_error = "Failed to execute query"
+        # The discovery succeeded but no query ran: record the discovery.
+        try:
+            store_AP_in_grafeo(ap)
+        except Exception as store_error:
+            logger.warning(
+                "AP storage failed", service=service["name"], error=str(store_error)
+            )
         # Build a partial success envelope
         return APResponseSuccessEnvelope(
             code=status.HTTP_207_MULTI_STATUS,  # or 200 if you prefer
@@ -2987,6 +2979,20 @@ async def execute_and_store_idd(
                 "query_error": query_error,
             },
         )
+
+    # As /polyglot/query does: the AP log records the query that ran.
+    try:
+        store_AP_in_grafeo(executed_ap)
+    except Exception as e:
+        logger.warning("AP storage failed", service=service["name"], error=str(e))
+    return APResponseSuccessEnvelope(
+        code=status.HTTP_200_OK,
+        message=f"In-Dataset and query executed successfully, results stored at {upload_path}",
+        content={
+            "ap": executed_ap.model_dump(by_alias=True, exclude_defaults=True),
+            "metadata": response_payload.get("metadata", {}),
+        },
+    )
 
 
 @router.get("/grafeo/test")
