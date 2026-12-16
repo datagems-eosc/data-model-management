@@ -20,19 +20,6 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - `orderBy` in `GET /dataset/search` also sorts by `headline`, `size`,
   `uploadedBy` and `status` (#119).
 
-### Removed
-
-- `orderBy=license` in `GET /dataset/search`, which was never a valid sort
-  field: a request that sends it now gets a 422. Sort by one of `id`,
-  `name`, `headline`, `size`, `version`, `datePublished`, `uploadedBy` or
-  `status` instead (#119).
-
-### Fixed
-
-- `GET /api/v1/aplog/search` writes its `userId`, `datasetId` and
-  `fileObjectId` values into the query with Cypher's string escaping
-  instead of Python's (#113).
-
 ### Changed
 
 - Cross-dataset discovery, in-dataset discovery, query disambiguation,
@@ -53,32 +40,39 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   `GET /api/v1/dataset-linking/list/{dataset_id}` no longer has
   `details.request_error_type`. "Status & Error Codes" in the documentation
   describes both (#114).
-
-### Fixed
-
-- In-dataset discovery no longer stores the AP in Grafeo or runs the query
-  when the service it calls gives a final `3xx`; it stores and runs them only
-  after a `2xx` (#114).
-
-### Fixed
-
-- Mixed-source queries in `POST /polyglot/query` now support subqueries,
-  `UNION`, and `WITH` within a single read-only SQL statement. Each query scope
-  applies its own filters when it reads a source.
-- A mixed-source query that reads the same source twice in one `SELECT`,
-  such as a self-join, no longer loses rows: a filter on one side was also
-  applied to the other.
-- A mixed-source query with a `LEFT`, `RIGHT`, `FULL` or `ANTI` join no
-  longer loses rows or returns extra ones: a filter in its `ON` or `WHERE`
-  clause was applied to a source before the join.
 - `POST /polyglot/query` now returns `400` with a safe reason when it rejects
   query input, including mixed-query refusals that previously returned `422`,
   invalid SQL syntax, unsupported SQL operators or operand types, invalid
   database names, and value conversion failures during CSV queries.
   Update clients that check for `422` on these refusals to check for `400`.
-  When discovery succeeds and its SQL query fails, text2sql reports the same
-  safe reason in `content.query_error`. Infrastructure failures still use a
-  generic error message.
+  When discovery succeeds and its SQL query fails, in-dataset discovery
+  reports the same safe reason in `content.query_error`. Infrastructure
+  failures still use a generic error message (#115).
+
+### Removed
+
+- `orderBy=license` in `GET /dataset/search`, which was never a valid sort
+  field: a request that sends it now gets a 422. Sort by one of `id`,
+  `name`, `headline`, `size`, `version`, `datePublished`, `uploadedBy` or
+  `status` instead (#119).
+
+### Fixed
+
+- `GET /api/v1/aplog/search` writes its `userId`, `datasetId` and
+  `fileObjectId` values into the query with Cypher's string escaping
+  instead of Python's (#113).
+- In-dataset discovery no longer stores the AP in Grafeo or runs the query
+  when the service it calls gives a final `3xx`; it stores and runs them only
+  after a `2xx` (#114).
+- Mixed-source queries in `POST /polyglot/query` now support subqueries,
+  `UNION`, and `WITH` within a single read-only SQL statement. Each query scope
+  applies its own filters when it reads a source (#115).
+- A mixed-source query that reads the same source twice in one `SELECT`,
+  such as a self-join, no longer loses rows: a filter on one side was also
+  applied to the other (#115).
+- A mixed-source query with a `LEFT`, `RIGHT`, `FULL` or `ANTI` join no
+  longer loses rows or returns extra ones: a filter in its `ON` or `WHERE`
+  clause was applied to a source before the join (#115).
 
 ## [0.4.8] - 2026-12-03
 
