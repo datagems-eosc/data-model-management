@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
@@ -6,6 +7,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -2801,14 +2803,32 @@ async def polyglot_query(
         )
 
 
+# Queries run one at a time, as they did when they ran on the event loop:
+# each DuckDB connection sizes its memory from what it detects, so two at
+# once could exceed the pod's limit. A thread waits here, not the event loop.
+_QUERY_SLOT = threading.Semaphore(1)
+
+
+def _one_query_at_a_time(run, query_builder):
+    with _QUERY_SLOT:
+        return run(query_builder)
+
+
 async def execute_query(wrapped: WrappedAPRequest, token: str):
     ap_payload = wrapped.ap
     query_builder = await extract_query_from_AP(ap_payload, token=token)
     if query_builder["software"].split(" ")[0].lower() == "duckdb":
+        # DuckDB runs for as long as the query takes: in a worker thread, so
+        # the service answers other requests meanwhile, its health checks
+        # included.
         if query_builder["type"] == "postgres":
-            result = execute_query_postgres(query_builder)
+            result = await asyncio.to_thread(
+                _one_query_at_a_time, execute_query_postgres, query_builder
+            )
         elif query_builder["type"] == "mixed":
-            result = execute_query_mixed(query_builder)
+            result = await asyncio.to_thread(
+                _one_query_at_a_time, execute_query_mixed, query_builder
+            )
         elif query_builder["type"] == "unknown":
             raise _QueryRefused(
                 "Could not determine the MIME type of one or more FileObjects in the AP. "
