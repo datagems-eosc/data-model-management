@@ -3464,9 +3464,13 @@ def write_views_minimal_extraction(
         dialect = "postgres" if arg_info.get("mimeType") == "text/sql" else "duckdb"
         where = ""
         if conds:
-            where_clause = " AND ".join(c.sql(dialect=dialect) for c in conds).replace(
-                f'"{arg_info.get("alias")}".', ""
-            )
+            # The view reads the source alone: its columns lose the alias in
+            # the expression tree, where a string literal cannot be touched.
+            unqualified = [c.copy() for c in conds]
+            for cond in unqualified:
+                for column in cond.find_all(exp.Column):
+                    column.set("table", None)
+            where_clause = " AND ".join(c.sql(dialect=dialect) for c in unqualified)
             where = f" WHERE {where_clause}"
 
         if arg_info.get("mimeType") == "text/sql":

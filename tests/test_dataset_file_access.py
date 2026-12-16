@@ -403,6 +403,32 @@ def test_postgresql_alone_applies_a_filter_pushed_to_it():
     )
 
 
+def test_a_pushed_filter_keeps_a_string_that_looks_like_its_alias():
+    args = {
+        "arg1": {
+            "mimeType": "text/sql",
+            "contentUrl": "db.public.m",
+            "dbConnection": {"name": "db"},
+            "view_name": "pg_0",
+            "alias": "p",
+        },
+        "arg2": {
+            "mimeType": "text/csv",
+            "contentUrl": "s3://dataset/d1/x.csv",
+            "view_name": "csv_1",
+            "alias": "c",
+        },
+    }
+    dataset.write_views_minimal_extraction(
+        "SELECT p.a FROM pg_0 AS p JOIN csv_1 AS c ON p.a = c.a "
+        "WHERE p.s = 'a\"p\".b' AND c.s = 'a\"c\".b'",
+        args,
+    )
+
+    assert "WHERE \"s\" = ''a\"p\".b'''" in args["arg1"]["view"]
+    assert args["arg2"]["view"].endswith(' WHERE "s" = \'a"c".b\';')
+
+
 @pytest.fixture
 def client():
     yield TestClient(app)
