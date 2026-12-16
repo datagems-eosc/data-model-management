@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from enum import Enum
 import json
@@ -2218,9 +2220,21 @@ def _mask_password(error: Exception) -> str:
 
 
 def _execute_duckdb_query(connection, query, parameters=None, *, has_csv_source=False):
-    """Translate query errors at execution time, after source setup succeeds."""
-    try:
+    """Run the query, refusing what is wrong with it as _refused_query_errors does."""
+    with _refused_query_errors(has_csv_source=has_csv_source):
         return connection.execute(query, parameters).fetchdf()
+
+
+@contextmanager
+def _refused_query_errors(*, has_csv_source: bool = False) -> Iterator[None]:
+    """Turn DuckDB's errors about the query into refusals with a safe reason.
+
+    Wraps the steps that bind the query's own SQL: running it, and creating
+    the views that hold its pushed filters. Connection and setup errors pass
+    unchanged.
+    """
+    try:
+        yield
     except duckdb.ParserException:
         raise _QueryRefused("The SQL query has invalid syntax.") from None
     except (duckdb.BinderException, duckdb.CatalogException) as e:
@@ -2467,10 +2481,13 @@ def execute_query_mixed(query_builder):
                 con.sql(f"ATTACH '{connection_string}' AS {db_name} (TYPE postgres);")
 
         _restrict_to_datasets(con)
-        for argname, arg_info in query_builder.get("args_map", {}).items():
-            view = arg_info.get("view")
-            if view:
-                con.sql(view)
+        # DuckDB binds a view when it creates it, so an error in a filter
+        # pushed into the view shows here, not when the query runs.
+        with _refused_query_errors(has_csv_source=has_csv_source):
+            for argname, arg_info in query_builder.get("args_map", {}).items():
+                view = arg_info.get("view")
+                if view:
+                    con.sql(view)
 
         return _execute_duckdb_query(
             con, query_executable, has_csv_source=has_csv_source

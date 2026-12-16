@@ -546,6 +546,18 @@ def polyglot_query(client, monkeypatch, query, content_url):
             "s3://dataset/d1/x.csv",
             "The SQL query contains an unresolved name or incompatible types.",
         ),
+        # Errors in a filter pushed into a view: DuckDB finds them when it
+        # creates the view.
+        (
+            "SELECT t.a FROM {{arg1}} AS t WHERE t.nope = 1",
+            "s3://dataset/d1/x.csv",
+            "The SQL query contains an unresolved name or incompatible types.",
+        ),
+        (
+            "SELECT t.a FROM {{arg1}} AS t WHERE lower(t.a) = 'x'",
+            "s3://dataset/d1/x.csv",
+            "The SQL query contains an unresolved name or incompatible types.",
+        ),
     ],
 )
 def test_a_refused_mixed_query_answers_400_with_its_reason(
