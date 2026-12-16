@@ -73,6 +73,10 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - A mixed-source query with a `LEFT`, `RIGHT`, `FULL` or `ANTI` join no
   longer loses rows or returns extra ones: a filter in its `ON` or `WHERE`
   clause was applied to a source before the join (#115).
+- A mixed-source query, from `POST /polyglot/query` or from in-dataset
+  discovery, no longer fails when a column is not prefixed with its table or
+  alias, when it selects `*`, or when it uses `//`: it runs without pushing
+  its filters into the sources (#116, #115).
 
 ## [0.4.8] - 2026-12-03
 

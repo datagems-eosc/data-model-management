@@ -2400,18 +2400,29 @@ def execute_query_mixed(query_builder):
         outer_join = any(
             join.side or join.kind == "ANTI" for join in parsed_query.find_all(exp.Join)
         )
-        if len(traverse_scope(parsed_query)) > 1 or read_twice or outer_join:
-            # A shared view cannot carry filters from several scopes, nor from
-            # both sides of a self-join. Qualify source references so a CTE
-            # cannot shadow a generated view name.
+        # A shared view cannot carry filters from several scopes, nor from
+        # both sides of a self-join.
+        push_filters = not (
+            len(traverse_scope(parsed_query)) > 1 or read_twice or outer_join
+        )
+        if push_filters:
+            try:
+                args_map = extract_alias(processed_query, args_map)
+                args_map, query_executable = write_views_minimal_extraction(
+                    processed_query, args_map
+                )
+            except SqlglotError as e:
+                # sqlglot's optimizer refuses queries DuckDB runs: unqualified
+                # columns (it resolves them only from a schema), SELECT *, and
+                # DuckDB-only syntax such as //. DuckDB runs them unchanged.
+                logger.warning("Filter pushdown skipped", error=str(e))
+                push_filters = False
+        if not push_filters:
+            # Qualify source references so a CTE cannot shadow a generated
+            # view name.
             processed_query = query_rewriting_views(query, view_map, schema="main")
             args_map, query_executable = write_views_minimal_extraction(
                 processed_query, args_map, push_filters=False
-            )
-        else:
-            args_map = extract_alias(processed_query, args_map)
-            args_map, query_executable = write_views_minimal_extraction(
-                processed_query, args_map
             )
         _require_one_query(query_executable)
 

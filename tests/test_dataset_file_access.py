@@ -298,6 +298,21 @@ def test_a_join_returns_the_rows_duckdb_returns(mount, named_select, query, rows
     assert result.astype(object).where(result.notna(), None).values.tolist() == rows
 
 
+# Issue #116: sqlglot's optimizer, which finds the filters to push into the
+# views, refuses queries DuckDB runs. Such a query runs without pushing
+# filters.
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        ("SELECT a FROM {{arg1}} WHERE a > 1", [[3]]),
+        ("SELECT * FROM {{arg1}} AS t WHERE t.a = 3", [[3, "y"]]),
+        ("SELECT t.a FROM {{arg1}} AS t WHERE t.a // 2 = 1", [[3]]),
+    ],
+)
+def test_a_query_the_optimizer_refuses_returns_its_rows(named_select, query, rows):
+    assert mixed_query(query, content_url=named_select).values.tolist() == rows
+
+
 @pytest.fixture
 def client():
     yield TestClient(app)
