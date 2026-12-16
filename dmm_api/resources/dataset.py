@@ -2362,6 +2362,19 @@ def _postgres_db_name(name: object) -> str:
     return name
 
 
+def _source_db_name(arg_info: dict) -> str:
+    """The database of a text/sql source in a mixed query.
+
+    It is the name of the source's connection node, or, when the AP has none,
+    the first part of its contentUrl (`<db>.<schema>.<table>`). The database is
+    attached under this name, and the source's view reads it by this name.
+    """
+    name = (arg_info.get("dbConnection") or {}).get("name") or arg_info.get(
+        "contentUrl", ""
+    ).split(".")[0]
+    return _postgres_db_name(name)
+
+
 def _restrict_to_datasets(con: duckdb.DuckDBPyConnection) -> None:
     """Let the connection read files only under DATASET_MOUNT, for good.
 
@@ -2388,11 +2401,7 @@ def execute_query_mixed(query_builder):
             query_builder.get("args_map", {}).items()
         ):
             if arg_info.get("mimeType") == "text/sql":
-                content_url = arg_info.get("contentUrl", "")
-                db_conn_props = arg_info.get("dbConnection") or {}
-                db_connection = _postgres_db_name(
-                    db_conn_props.get("name") or content_url.split(".")[0]
-                )
+                db_connection = _source_db_name(arg_info)
                 if db_connection not in db_connections:
                     db_connections.append(db_connection)
                 view_name = f"pg_{index}"
@@ -3491,9 +3500,7 @@ def write_views_minimal_extraction(
             where = f" WHERE {where_clause}"
 
         if arg_info.get("mimeType") == "text/sql":
-            db_connection = _postgres_db_name(
-                arg_info.get("dbConnection", {}).get("name", "")
-            )
+            db_connection = _source_db_name(arg_info)
             pg_sql = f"SELECT * FROM {arg_info.get('contentUrl', '')}{where}"
             pg_sql_escaped = pg_sql.replace("'", "''")
             view = f"""CREATE OR REPLACE VIEW {view_name} AS

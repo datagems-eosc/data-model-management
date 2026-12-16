@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 import duckdb
 import httpx
@@ -401,6 +402,28 @@ def test_postgresql_alone_applies_a_filter_pushed_to_it():
         'SELECT "p"."a" AS "a", "c"."b" AS "b" FROM "pg_0" AS "p" '
         'JOIN "csv_1" AS "c" ON "c"."a" = "p"."a" AND "c"."b" > 1 WHERE TRUE'
     )
+
+
+@pytest.mark.parametrize("push_filters", [True, False])
+def test_a_table_without_a_connection_node_is_read_from_its_content_url_database(
+    push_filters,
+):
+    # The AP has no dbConnection when the table has no contained_in edge: the
+    # database is then the first part of contentUrl, as when it is attached.
+    args = {
+        "arg1": {
+            "mimeType": "text/sql",
+            "contentUrl": "db.public.m",
+            "dbConnection": None,
+            "view_name": "pg_0",
+            "alias": "p",
+        }
+    }
+    dataset.write_views_minimal_extraction(
+        "SELECT p.a FROM pg_0 AS p WHERE p.a > 1", args, push_filters=push_filters
+    )
+
+    assert re.search(r"postgres_query\(\s*'db',", args["arg1"]["view"])
 
 
 def test_a_pushed_filter_keeps_a_string_that_looks_like_its_alias():

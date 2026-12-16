@@ -77,6 +77,10 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   its table's alias in quotes, such as `p.s = 'a"p".b'`, no longer loses
   rows or returns others: the alias was also removed from inside the
   string before the filter went into the source (#115).
+- A mixed-source query over a PostgreSQL table whose AP gives the table no
+  database connection node no longer answers `500`: the table is read from
+  the database named by the first part of its `contentUrl`, the one the
+  query already connected to (#115).
 - A mixed-source query, from `POST /polyglot/query` or from in-dataset
   discovery, no longer fails when a column is not prefixed with its table or
   alias, or when it selects `*`: it runs without pushing its filters into the
