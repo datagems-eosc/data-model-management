@@ -3436,13 +3436,13 @@ def write_views_minimal_extraction(
     query: str, args_maps: dict[str, dict], *, push_filters: bool = True
 ):
     filters_by_table = {}
+    optimized = None
     if push_filters:
         # The query is DuckDB SQL. Only parsing and writing name the dialect:
         # optimizing with DuckDB's would lowercase quoted identifiers, which
         # PostgreSQL reads as written.
         optimized = optimize(sqlglot.parse_one(query, read="duckdb"))
         filters_by_table = extract_filters_per_tables(optimized)
-        query = optimized.sql(dialect="duckdb")
 
     for argname, arg_info in args_maps.items():
         alias = arg_info.get("alias", argname)
@@ -3469,6 +3469,13 @@ def write_views_minimal_extraction(
                     '{db_connection}',
                     '{pg_sql_escaped}'
                 );"""
+            # PostgreSQL's semantics decide a filter on its table, such as
+            # text compared by the database's collation, where DuckDB
+            # compares bytes: DuckDB must not apply it again. Filters are
+            # pushed only from one scope whose joins keep no unmatched rows
+            # (execute_query_mixed), where the view gives the same rows.
+            for cond in conds:
+                cond.replace(exp.true())
         elif arg_info.get("mimeType") == "text/csv":
             local_path = _dataset_csv_path(arg_info.get("contentUrl", ""))
             view = f"""CREATE OR REPLACE VIEW {view_name} AS
@@ -3477,6 +3484,8 @@ def write_views_minimal_extraction(
         else:
             continue
         args_maps[argname]["view"] = view
+    if optimized is not None:
+        query = optimized.sql(dialect="duckdb")
     return args_maps, query
 
 

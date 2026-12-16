@@ -350,6 +350,41 @@ def test_a_filter_pushed_to_postgresql_is_written_in_its_sql():
     assert "'" + pg_sql.replace("'", "''") + "'" in args["arg1"]["view"]
 
 
+# PostgreSQL's semantics decide a filter on one of its tables: text compares by
+# the database's collation, where DuckDB compares bytes ('apple' < 'Banana' is
+# true in PostgreSQL with en_US.utf8, false in DuckDB). A filter pushed to
+# PostgreSQL leaves the query DuckDB runs; one pushed into a CSV file's view
+# stays in both.
+def test_postgresql_alone_applies_a_filter_pushed_to_it():
+    args = {
+        "arg1": {
+            "mimeType": "text/sql",
+            "contentUrl": "db.public.m",
+            "dbConnection": {"name": "db"},
+            "view_name": "pg_0",
+            "alias": "p",
+        },
+        "arg2": {
+            "mimeType": "text/csv",
+            "contentUrl": "s3://dataset/d1/x.csv",
+            "view_name": "csv_1",
+            "alias": "c",
+        },
+    }
+    _, query = dataset.write_views_minimal_extraction(
+        "SELECT p.a, c.b FROM pg_0 AS p JOIN csv_1 AS c ON p.a = c.a AND c.b > 1 "
+        "WHERE p.name < 'Banana'",
+        args,
+    )
+
+    assert "WHERE \"name\" < ''Banana''" in args["arg1"]["view"]
+    assert args["arg2"]["view"].endswith(' WHERE "b" > 1;')
+    assert query == (
+        'SELECT "p"."a" AS "a", "c"."b" AS "b" FROM "pg_0" AS "p" '
+        'JOIN "csv_1" AS "c" ON "c"."a" = "p"."a" AND "c"."b" > 1 WHERE TRUE'
+    )
+
+
 @pytest.fixture
 def client():
     yield TestClient(app)

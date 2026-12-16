@@ -81,6 +81,11 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   `list_contains` or `//`, no longer fails: a filter pushed into a source is
   translated into that source's SQL, DuckDB's for a CSV file and
   PostgreSQL's for a table (#115).
+- A mixed-source query whose filter on a PostgreSQL table compares text,
+  such as `name < 'Banana'`, no longer loses rows: DuckDB applied the
+  filter again after PostgreSQL, comparing bytes instead of by the
+  database's collation. PostgreSQL alone now applies a filter pushed to it
+  (#115).
 
 ## [0.4.8] - 2026-12-03
 
