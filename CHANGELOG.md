@@ -65,8 +65,8 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   when the service it calls gives a final `3xx`; it stores and runs them only
   after a `2xx` (#114).
 - Mixed-source queries in `POST /polyglot/query` now support subqueries,
-  `UNION`, and `WITH` within a single read-only SQL statement. Each query scope
-  applies its own filters when it reads a source (#115).
+  `UNION`, and `WITH` within a single read-only SQL statement. The filters
+  of each scope apply only within it (#115).
 - A mixed-source query that reads the same source twice in one `SELECT`,
   such as a self-join, no longer loses rows: a filter on one side was also
   applied to the other (#115).
