@@ -199,11 +199,16 @@ def test_in_dataset_discovery_stores_the_ap_its_query_ran(client, monkeypatch, s
     # request sent to the service.
     path, request, reply = TEXT2SQL
     _reply(monkeypatch, 200, _load(reply))
-    executed = dataset.APRequest.model_validate(_load(reply)["ap"])
+    # The executed AP gets its own ID, to tell it from the service's reply.
+    executed_ap = _load(reply)["ap"]
+    for node in executed_ap["nodes"]:
+        if "Analytical_Pattern" in node["labels"]:
+            node["id"] = "executed-ap"
+    executed = dataset.APRequest.model_validate(executed_ap)
     monkeypatch.setattr(
         dataset, "execute_query", AsyncMock(return_value=(executed, "s3://results"))
     )
     response = client.post(path, json=_load(request), headers=TOKEN)
 
     assert response.json()["code"] == 200
-    assert stored == [_ap_id(_load(reply)["ap"])]
+    assert stored == ["executed-ap"]
