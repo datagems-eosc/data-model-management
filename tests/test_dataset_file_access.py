@@ -221,6 +221,23 @@ def test_a_mixed_query_with_multiple_scopes_returns_the_correct_rows(
     assert mixed_query(query, content_url=named_select).values.tolist() == rows
 
 
+SELF_JOIN = "SELECT x.a AS l, y.a AS r FROM {{arg1}} AS x CROSS JOIN {{arg1}} AS y"
+
+
+# Both sides of a self-join read the same view: a filter on one side must not
+# reach the other.
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        (SELF_JOIN + " WHERE y.a = 3 ORDER BY l", [[1, 3], [3, 3]]),
+        (SELF_JOIN + " WHERE x.a = 1 ORDER BY r", [[1, 1], [1, 3]]),
+        (SELF_JOIN + " WHERE x.a = 1 AND y.a = 3", [[1, 3]]),
+    ],
+)
+def test_a_self_join_keeps_the_rows_of_both_sides(named_select, query, rows):
+    assert mixed_query(query, content_url=named_select).values.tolist() == rows
+
+
 @pytest.fixture
 def client():
     yield TestClient(app)

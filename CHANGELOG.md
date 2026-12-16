@@ -65,6 +65,9 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - Mixed-source queries in `POST /polyglot/query` now support subqueries,
   `UNION`, and `WITH` within a single read-only SQL statement. Each query scope
   applies its own filters when it reads a source.
+- A mixed-source query that reads the same source twice in one `SELECT`,
+  such as a self-join, no longer loses rows: a filter on one side was also
+  applied to the other.
 - `POST /polyglot/query` now returns `400` with a safe reason when it rejects
   query input, including mixed-query refusals that previously returned `422`,
   invalid SQL syntax, unsupported SQL operators or operand types, invalid
