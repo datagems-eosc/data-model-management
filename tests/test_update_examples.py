@@ -24,6 +24,7 @@ import httpx
 import pytest
 import requests
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 import dmm_api.resources.security as security
 from dmm_api.main import app
@@ -152,6 +153,69 @@ def test_an_example_reaches_moma_as_the_profiler_wrote_it(
         expected["status"] = "ready"
     assert _dataset_node(upsert["nodes"])["properties"] == expected
     assert services["owners"] == ([sent_dataset["id"]] if ready else [])
+
+
+def test_a_null_property_is_dropped_with_a_warning_and_the_others_reach_moma(
+    client, services
+):
+    example = _load("zoo_light.json")
+    sent_dataset = _dataset_node(example["ap"]["nodes"])
+    sent_dataset["properties"].update(name="A new title", url=None, citeAs=None)
+    expected = {
+        key: value
+        for key, value in sent_dataset["properties"].items()
+        if key not in ("citeAs", "url")
+    }
+
+    with capture_logs() as logs:
+        response = client.put(UPDATE, json=example, headers=TOKEN)
+
+    assert response.status_code == 200, response.text
+    (upsert,) = services["upserts"]
+    assert _dataset_node(upsert["nodes"])["properties"] == expected
+    warnings = [e for e in logs if e["log_level"] == "warning"]
+    assert warnings == [
+        {
+            "event": "Dropped null properties from a dataset update",
+            "log_level": "warning",
+            "dataset_ids": [sent_dataset["id"]],
+            "node_id": sent_dataset["id"],
+            "labels": sent_dataset["labels"],
+            "dropped_properties": ["citeAs", "url"],
+        }
+    ]
+
+
+def test_an_update_without_nulls_logs_no_warning(client, services):
+    with capture_logs() as logs:
+        response = client.put(UPDATE, json=_load("zoo_light.json"), headers=TOKEN)
+
+    assert response.status_code == 200, response.text
+    assert [e for e in logs if e["log_level"] == "warning"] == []
+
+
+def test_an_unknown_dataset_is_refused_without_naming_the_database(
+    client, services, monkeypatch
+):
+    async def get(self, url, params=None, **kwargs):
+        return httpx.Response(
+            200,
+            json={"datasets": [], "page": 1, "pageSize": 1, "total": 0},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    example = _load("zoo_light.json")
+    dataset_id = _dataset_node(example["ap"]["nodes"])["id"]
+
+    response = client.put(UPDATE, json=example, headers=TOKEN)
+
+    assert response.status_code == 404, response.text
+    assert response.json()["error"] == (
+        f"Dataset with ID {dataset_id} not found. "
+        "Please register it first using /dataset/register."
+    )
+    assert services["upserts"] == []
 
 
 @pytest.mark.parametrize(

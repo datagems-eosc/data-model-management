@@ -1726,7 +1726,7 @@ async def update_dataset(
                         detail=ErrorEnvelope(
                             code=status.HTTP_404_NOT_FOUND,
                             error=(
-                                f"Dataset with ID {dataset_id} not found in Neo4j. "
+                                f"Dataset with ID {dataset_id} not found. "
                                 "Please register it first using /dataset/register."
                             ),
                         ).model_dump(exclude_none=True),
@@ -1782,10 +1782,29 @@ async def update_dataset(
                 ).model_dump(exclude_none=True),
             )
 
-        # Step 2: Ensure every node has a properties field (required by MoMa)
+        # Step 2: Ensure every node has a properties field (required by MoMa),
+        # and drop the properties whose value is null.
+        # TODO(#122): temporary. MoMa's schema refuses null, so a null sent on
+        # answered 502; dropped, the stored value is kept. Replace once DMM and
+        # MoMa agree on how a client removes a property. Until then each drop
+        # is logged as a warning, so the log collector shows which clients
+        # still send nulls.
         for node in filtered_nodes:
-            if "properties" not in node:
-                node["properties"] = {}
+            properties = node.get("properties") or {}
+            null_keys = sorted(
+                key for key, value in properties.items() if value is None
+            )
+            if null_keys:
+                logger.warning(
+                    "Dropped null properties from a dataset update",
+                    dataset_ids=dataset_ids,
+                    node_id=node.get("id"),
+                    labels=node.get("labels"),
+                    dropped_properties=null_keys,
+                )
+            node["properties"] = {
+                key: value for key, value in properties.items() if value is not None
+            }
 
         # Step 3: Decide whether this update completes profiling
         has_record_set = any(

@@ -20,6 +20,15 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   argument arg1, FileObject <id> (data.csv), does not exist.`, where it
   answered `500`. In-dataset discovery reports the same reason in
   `content.query_error`. The file's path is only logged (#121).
+- `PUT /dataset/update` drops every property sent as `null` before writing
+  the update, where it answered `502` because the metadata store refuses
+  `null`. A property sent as `null` keeps its stored value: there is no way
+  to remove a property yet, and an empty string (`""`) blanks one. Each
+  drop is logged as a warning, `Dropped null properties from a dataset
+  update`, with the node and the property keys. This is temporary, until
+  how a client removes a property is agreed. The `404` for an unknown
+  dataset no longer names the graph database. No environment variable
+  changes (#122).
 
 ## [0.5.0] - 2026-12-16
 
