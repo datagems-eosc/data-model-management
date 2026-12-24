@@ -7,6 +7,16 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ## [Unreleased]
 
+### Added
+
+- `GET /dataset/search` filters on the dataset's size with `minSizeBytes`
+  and `maxSizeBytes`, in bytes, both inclusive and passed on to MoMa.
+  Datasets without a size never match either bound. A minimum above the
+  maximum answers `400`, a negative bound `422`. `properties` also accepts
+  `size`, the total size of the dataset's files in bytes, and
+  `encodingFormat`, the list of their distinct MIME types. No environment
+  variable changes (#7).
+
 ### Fixed
 
 - While a query from `POST /polyglot/query` or in-dataset discovery runs,

@@ -954,13 +954,17 @@ You can filter the dataset, selecting the properties and sorting the results. Al
 
 Parameters:
 - nodeIds: UUID(s) to fetch.
-- properties: Which dataset properties to include (e.g. url, country, name, archivedAt, datePublished).
+- properties: Which dataset properties to include (e.g. url, country, name, archivedAt, datePublished, size, encodingFormat).
+  `size` is the total size of the dataset's files in bytes, and `encodingFormat` the list of their distinct MIME types.
 - types: Filter by DatasetType (CSV, TextSet, ImageSet, ...).
 - orderBy: Field(s) to sort by: id, name, headline, size, version, datePublished, uploadedBy, status.
 - direction (int): 1 = ascending (default), -1 = descending.
 - publishedDateFrom (date YYYY-MM-DD): Minimum datePublished.
 - publishedDateTo (date YYYY-MM-DD): Maximum datePublished.
 - status (str, optional): Filter datasets based on their status.
+- minSizeBytes (int, 0 or more): Minimum `size`, in bytes, inclusive.
+- maxSizeBytes (int, 0 or more): Maximum `size`, in bytes, inclusive.
+  Datasets without a size never match either bound; a minimum above the maximum is refused with `400`.
 
 ```bash
 curl -X 'GET' \
@@ -996,6 +1000,16 @@ The API returns:
     "count": 5,
     "total": 5
 }
+```
+
+The datasets between 1 MB and 50 MB, with their name, size and file types:
+
+```bash
+curl -X 'GET' \
+  'https://datagems-dev.scayle.es/dmm/api/v1/dataset/search?minSizeBytes=1000000&maxSizeBytes=50000000&properties=name&properties=size&properties=encodingFormat' \
+  -H 'accept: application/json' \
+  -H "Authorization: Bearer $TOKEN" \
+  | python3 -m json.tool
 ```
 
 ## 7) Query a Dataset

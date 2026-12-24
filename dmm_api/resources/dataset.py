@@ -394,6 +394,8 @@ class DatasetProperty(str, Enum):
     access = "access"
     uploadedBy = "uploadedBy"
     status = "status"
+    size = "size"
+    encodingFormat = "encodingFormat"
     distribution = "distribution"  # Special value
     recordSet = "recordSet"  # Special value
 
@@ -685,6 +687,22 @@ async def search_datasets(
         None,
         description="Filter datasets by file MIME types.",
     ),
+    minSizeBytes: Optional[int] = Query(
+        None,
+        description=(
+            "Inclusive lower bound on the dataset `size`, in bytes. "
+            "Datasets without a size never match."
+        ),
+        ge=0,
+    ),
+    maxSizeBytes: Optional[int] = Query(
+        None,
+        description=(
+            "Inclusive upper bound on the dataset `size`, in bytes. "
+            "Datasets without a size never match."
+        ),
+        ge=0,
+    ),
     # A list, so that a repeated user_id can be refused rather than all but
     # one silently dropped.
     user_id: Optional[List[str]] = Query(
@@ -696,6 +714,19 @@ async def search_datasets(
     Search datasets using MoMa API.
     """
     url = f"{MOMA_URL}datasets/"
+
+    if (
+        minSizeBytes is not None
+        and maxSizeBytes is not None
+        and minSizeBytes > maxSizeBytes
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=ErrorEnvelope(
+                code=status.HTTP_400_BAD_REQUEST,
+                error="minSizeBytes must not be greater than maxSizeBytes.",
+            ).model_dump(exclude_none=True),
+        )
 
     # Build params as list of tuples to correctly handle repeated keys (e.g. nodeIds)
     params: list[tuple[str, Any]] = []
@@ -758,6 +789,12 @@ async def search_datasets(
 
     if fieldsOfScience:
         params += [("fieldsOfScience", f) for f in fieldsOfScience]
+
+    if minSizeBytes is not None:
+        params.append(("minSizeBytes", minSizeBytes))
+
+    if maxSizeBytes is not None:
+        params.append(("maxSizeBytes", maxSizeBytes))
 
     # Convert offset/count to page/pageSize for MoMa (max pageSize is 100)
     page_size = min(count, 100) if count is not None else 25
