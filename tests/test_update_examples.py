@@ -8,7 +8,8 @@ as the profiler wrote them, and when the dataset is marked ready.
 The examples are also the reference for the property naming the platform
 agreed on, following Neo4j's naming recommendations within PG-JSON: property
 keys in lowerCamelCase, no property whose value is null (Neo4j and MoMa store
-none), and `publishedDate` as an ISO date.
+none), and dates as ISO dates: `publishedDate` on the request's nodes, `datePublished`
+on the dataset.
 
 MoMa, Grafeo and the token check are stubbed. `conftest.py` loads `dev.env`,
 so a call that was not stubbed would reach the dev deployment: every other
@@ -194,6 +195,50 @@ def test_an_update_without_nulls_logs_no_warning(client, services):
     assert [e for e in logs if e["log_level"] == "warning"] == []
 
 
+@pytest.mark.parametrize(
+    "name, profile_stage, ready",
+    [
+        ("zoo_light.json", "heavy", True),
+        ("database_light.json", "heavy", True),
+        ("zoo_heavy.json", "light", False),
+        ("database_heavy.json", "light", False),
+        ("zoo_light.json", "light", False),
+        ("zoo_heavy.json", "heavy", True),
+    ],
+)
+def test_profile_stage_decides_readiness_over_the_record_sets(
+    client, services, name, profile_stage, ready
+):
+    example = _load(name)
+    sent_dataset = _dataset_node(example["ap"]["nodes"])
+
+    response = client.put(
+        UPDATE, params={"profile_stage": profile_stage}, json=example, headers=TOKEN
+    )
+
+    assert response.status_code == 200, response.text
+    properties = _dataset_node(services["upserts"][0]["nodes"])["properties"]
+    assert properties.get("status") == (
+        "ready" if ready else sent_dataset["properties"].get("status")
+    )
+    assert services["owners"] == ([sent_dataset["id"]] if ready else [])
+
+
+def test_an_unknown_profile_stage_is_refused(client, services):
+    response = client.put(
+        UPDATE,
+        params={"profile_stage": "medium"},
+        json=_load("zoo_heavy.json"),
+        headers=TOKEN,
+    )
+
+    assert response.status_code == 422
+    (error,) = response.json()["detail"]
+    assert error["loc"] == ["query", "profile_stage"]
+    assert error["input"] == "medium"
+    assert services["upserts"] == []
+
+
 def test_an_unknown_dataset_is_refused_without_naming_the_database(
     client, services, monkeypatch
 ):
@@ -273,11 +318,10 @@ def test_no_property_is_null(name):
 
 
 @pytest.mark.parametrize("name", EXAMPLE_NAMES)
-def test_every_published_date_is_an_iso_date(name):
+@pytest.mark.parametrize("date_key", ["publishedDate", "datePublished"])
+def test_every_published_date_is_an_iso_date(name, date_key):
     dates = [
-        (where, value)
-        for where, key, value in _properties(name)
-        if key == "publishedDate"
+        (where, value) for where, key, value in _properties(name) if key == date_key
     ]
     assert dates != []
     assert [(where, v) for where, v in dates if not _is_iso_date(v)] == []
