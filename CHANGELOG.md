@@ -13,7 +13,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   Datasets without a size never match either bound.
   A minimum above the maximum answers `400`, a negative bound `422`.
   `properties` also accepts `size`, the total size of the dataset's files in bytes, and `encodingFormat`, the list of their distinct MIME types.
-  No environment variable changes.
+  No environment variable changes (#123).
 
 ### Changed
 
@@ -21,12 +21,12 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   Until now it passed any `status` on to MoMa and took `direction=0` as ascending.
   A client sending `direction=0` sends `1` instead, and one sending another `status` leaves it out.
   The OpenAPI document lists the accepted values.
-  No environment variable changes.
+  No environment variable changes (#123).
 - `GET /dataset/search` serves `offset` and `count` exactly or refuses them.
   An `offset` that is not a multiple of `count` (of 25 when `count` is not given) answers `400`, where the reply silently started at the page boundary before it.
   A `count` above 100 answers `422`, where it was cut to 100.
   A client that keeps `count` fixed and steps `offset` by `count` sees no change; one that does not changes to that.
-  No environment variable changes.
+  No environment variable changes (#123).
 
 ### Fixed
 
@@ -47,7 +47,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   Each drop is logged as a warning, `Dropped null properties from a dataset update`, with the node and the property keys.
   This is temporary, until how a client removes a property is agreed.
   The `404` for an unknown dataset no longer names the graph database.
-  No environment variable changes.
+  No environment variable changes (#123).
 
 ## [0.5.0] - 2026-12-16
 
