@@ -411,7 +411,8 @@ class DatasetOrderBy(str, Enum):
     status = "status"
 
 
-# MoMa serves the dataset search in pages of at most 100.
+# MoMa serves the dataset search in pages of at most 100; 25 is this
+# service's own default page size, and also MoMa's.
 SEARCH_MAX_COUNT = 100
 SEARCH_DEFAULT_COUNT = 25
 
@@ -689,8 +690,9 @@ async def search_datasets(
         None,
         description=(
             "Number of results to skip, 0 by default. It must be a multiple of "
-            "`count`, since results come in pages of `count`; any other offset "
-            "is refused with 400."
+            f"`count` (of {SEARCH_DEFAULT_COUNT} when `count` is not given), "
+            "since results come in pages of `count`; any other offset is "
+            "refused with 400."
         ),
         ge=0,
     ),
@@ -712,7 +714,8 @@ async def search_datasets(
         None,
         description=(
             "Inclusive lower bound on the dataset `size`, in bytes. "
-            "Datasets without a size never match."
+            "Datasets without a size never match. A minimum above "
+            "`maxSizeBytes` is refused with 400."
         ),
         ge=0,
     ),
@@ -720,7 +723,8 @@ async def search_datasets(
         None,
         description=(
             "Inclusive upper bound on the dataset `size`, in bytes. "
-            "Datasets without a size never match."
+            "Datasets without a size never match. A maximum below "
+            "`minSizeBytes` is refused with 400."
         ),
         ge=0,
     ),
@@ -1703,13 +1707,16 @@ async def update_dataset(
     token_payload: dict[str, Any] = Depends(security.require_app_scope),
 ):
     """
-    Update datasets in MoMa by:
-    1. Extracting the dataset's nodes and edges from the AP
-    2. Verifying each Dataset node exists (lightweight check)
-    3. Dropping every property whose value is null: a property sent as null
-       keeps its stored value, and an empty string blanks it
-    4. Marking the dataset ready, as `profile_stage` says
-    5. Sending everything to MoMa via POST /datasets/ (MoMa handles upsert)
+    Update datasets in MoMa: after extracting the dataset's nodes and edges
+    from the AP,
+    1. Verifying each Dataset node exists (lightweight check)
+    2. Dropping every property whose value is null: a property sent as null
+       keeps its stored value. An empty string blanks a text property such as
+       `citeAs`; a list or `status` cannot be blanked, nor most likely
+       `datePublished`, which MoMa types as a date.
+    3. Marking the dataset ready when `profile_stage` is `heavy`, or, without
+       `profile_stage`, when the AP holds a cr:RecordSet
+    4. Sending everything to MoMa via POST /datasets/ (MoMa handles upsert)
     """
     ap_payload = wrapped.ap
     logger.info(

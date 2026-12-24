@@ -9,27 +9,24 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ### Added
 
-- `GET /dataset/search` filters on the dataset's size with `minSizeBytes`
-  and `maxSizeBytes`, in bytes, both inclusive and passed on to MoMa.
-  Datasets without a size never match either bound. A minimum above the
-  maximum answers `400`, a negative bound `422`. `properties` also accepts
-  `size`, the total size of the dataset's files in bytes, and
-  `encodingFormat`, the list of their distinct MIME types. No environment
-  variable changes (#7).
+- `GET /dataset/search` filters on the dataset's size with `minSizeBytes` and `maxSizeBytes`, in bytes, both inclusive and passed on to MoMa.
+  Datasets without a size never match either bound.
+  A minimum above the maximum answers `400`, a negative bound `422`.
+  `properties` also accepts `size`, the total size of the dataset's files in bytes, and `encodingFormat`, the list of their distinct MIME types.
+  No environment variable changes.
 
 ### Changed
 
-- `GET /dataset/search` refuses with `422` a `status` other than `ready`,
-  `loaded` or `staged`, and a `direction` other than `1` or `-1`, where it
-  passed any `status` on to MoMa and took `direction=0` as ascending. The
-  OpenAPI document lists the accepted values. No environment variable
-  changes.
-- `GET /dataset/search` serves `offset` and `count` exactly or refuses
-  them. An `offset` that is not a multiple of `count` (of 25 when `count`
-  is not given) answers `400`, where the reply silently started at the
-  page boundary before it; a `count` above 100 answers `422`, where it was
-  cut to 100. A client that steps `offset` by `count` sees no change. No
-  environment variable changes (#97).
+- `GET /dataset/search` refuses with `422` a `status` other than `ready`, `loaded` or `staged`, and a `direction` other than `1` or `-1`.
+  Until now it passed any `status` on to MoMa and took `direction=0` as ascending.
+  A client sending `direction=0` sends `1` instead, and one sending another `status` leaves it out.
+  The OpenAPI document lists the accepted values.
+  No environment variable changes.
+- `GET /dataset/search` serves `offset` and `count` exactly or refuses them.
+  An `offset` that is not a multiple of `count` (of 25 when `count` is not given) answers `400`, where the reply silently started at the page boundary before it.
+  A `count` above 100 answers `422`, where it was cut to 100.
+  A client that keeps `count` fixed and steps `offset` by `count` sees no change; one that does not changes to that.
+  No environment variable changes.
 
 ### Fixed
 
@@ -44,15 +41,13 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   argument arg1, FileObject <id> (data.csv), does not exist.`, where it
   answered `500`. In-dataset discovery reports the same reason in
   `content.query_error`. The file's path is only logged (#121).
-- `PUT /dataset/update` drops every property sent as `null` before writing
-  the update, where it answered `502` because the metadata store refuses
-  `null`. A property sent as `null` keeps its stored value: there is no way
-  to remove a property yet, and an empty string (`""`) blanks one. Each
-  drop is logged as a warning, `Dropped null properties from a dataset
-  update`, with the node and the property keys. This is temporary, until
-  how a client removes a property is agreed. The `404` for an unknown
-  dataset no longer names the graph database. No environment variable
-  changes (#122).
+- `PUT /dataset/update` drops every property sent as `null` before writing the update, where it answered `502` because the metadata store refuses `null`.
+  A property sent as `null` keeps its stored value: there is no way to remove a property yet.
+  An empty string (`""`) blanks a text property such as `citeAs`; a list or `status` cannot be blanked, nor most likely `datePublished`.
+  Each drop is logged as a warning, `Dropped null properties from a dataset update`, with the node and the property keys.
+  This is temporary, until how a client removes a property is agreed.
+  The `404` for an unknown dataset no longer names the graph database.
+  No environment variable changes.
 
 ## [0.5.0] - 2026-12-16
 

@@ -187,6 +187,40 @@ def test_a_null_property_is_dropped_with_a_warning_and_the_others_reach_moma(
     ]
 
 
+def test_a_null_on_a_file_node_is_dropped_with_a_warning_naming_that_node(
+    client, services
+):
+    example = _load("zoo_light.json")
+    nodes = example["ap"]["nodes"]
+    file_node = next(n for n in nodes if "cr:FileObject" in n["labels"])
+    file_node["properties"]["description"] = None
+    expected = {
+        key: value
+        for key, value in file_node["properties"].items()
+        if key != "description"
+    }
+    dataset_id = _dataset_node(nodes)["id"]
+
+    with capture_logs() as logs:
+        response = client.put(UPDATE, json=example, headers=TOKEN)
+
+    assert response.status_code == 200, response.text
+    (upsert,) = services["upserts"]
+    (sent_file,) = [n for n in upsert["nodes"] if n["id"] == file_node["id"]]
+    assert sent_file["properties"] == expected
+    warnings = [e for e in logs if e["log_level"] == "warning"]
+    assert warnings == [
+        {
+            "event": "Dropped null properties from a dataset update",
+            "log_level": "warning",
+            "dataset_ids": [dataset_id],
+            "node_id": file_node["id"],
+            "labels": file_node["labels"],
+            "dropped_properties": ["description"],
+        }
+    ]
+
+
 def test_an_update_without_nulls_logs_no_warning(client, services):
     with capture_logs() as logs:
         response = client.put(UPDATE, json=_load("zoo_light.json"), headers=TOKEN)

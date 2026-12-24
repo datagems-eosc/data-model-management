@@ -313,7 +313,10 @@ Optional query parameter:
 - `profile_stage` (`light` or `heavy`): `heavy` marks the dataset `ready` even without a `cr:RecordSet`, and `light` never does.
   Without it, the dataset is marked `ready` only when the AP holds a `cr:RecordSet`.
 
-A property sent as `null` is dropped, and keeps its stored value; send an empty string (`""`) to blank one.
+A property sent as `null` is dropped, and keeps its stored value.
+There is no way to remove a property yet.
+An empty string (`""`) blanks a text property such as `citeAs`, `url` or `description`.
+A list (`keywords`, `inLanguage`, `fieldOfScience`, `encodingFormat`) or `status` cannot be blanked, nor most likely `datePublished`, which MoMa types as a date.
 
 
 This updates the dataset with the light profile. The API returns:
@@ -674,7 +677,7 @@ The API returns:
 ```json
 {
     "code": 200,
-    "message": "Datasets retrieved successfully",
+    "message": "5 datasets retrieved successfully",
     "datasets": [
         {
             "nodes": [
@@ -999,7 +1002,7 @@ The API returns:
 ```json
 {
     "code": 200,
-    "message": "Datasets retrieved successfully",
+    "message": "5 datasets retrieved successfully",
     "datasets": [
         {
             "nodes": [

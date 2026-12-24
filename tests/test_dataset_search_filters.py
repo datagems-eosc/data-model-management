@@ -1,4 +1,7 @@
-"""The dataset search's filters: what each sends to MoMa, and which values are refused.
+"""The dataset search's filters: what they send to MoMa, and which values are refused.
+
+Covered here: nodeIds, types, publishedFrom, publishedTo, status, direction,
+like, license, uploadedBy, fieldsOfScience and mimeTypes.
 
 Paging is in `test_dataset_search_paging.py`, sorting in `test_dataset_order_by.py`,
 the size bounds in `test_dataset_size_filters.py` and `user_id` in

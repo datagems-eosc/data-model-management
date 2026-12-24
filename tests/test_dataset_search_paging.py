@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import dmm_api.resources.security as security
 from dmm_api.main import app
+from dmm_api.resources import dataset
 
 TOKEN = {"Authorization": "Bearer token"}
 SEARCH = "/api/v1/dataset/search"
@@ -105,6 +106,32 @@ def test_an_offset_off_a_page_boundary_is_refused(client, moma, query, page_size
         f"offset must be a multiple of count ({page_size}): "
         "results come in pages of count."
     )
+    assert moma == []
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"offset": 10},
+        {"minSizeBytes": 5001, "maxSizeBytes": 5000},
+    ],
+)
+def test_a_refused_search_with_user_id_reaches_neither_grafeo_nor_moma(
+    client, moma, monkeypatch, query
+):
+    lookups = []
+    monkeypatch.setattr(
+        dataset,
+        "get_datasets_by_user",
+        lambda user_id: lookups.append(user_id) or ["dataset-000"],
+    )
+
+    response = client.get(
+        SEARCH, params={**query, "user_id": "user-123"}, headers=TOKEN
+    )
+
+    assert response.status_code == 400
+    assert lookups == []
     assert moma == []
 
 
