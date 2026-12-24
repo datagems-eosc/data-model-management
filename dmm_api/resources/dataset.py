@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
-from enum import Enum
+from enum import Enum, IntEnum
 import json
 import os
 import re
@@ -411,6 +411,16 @@ class DatasetOrderBy(str, Enum):
     status = "status"
 
 
+# MoMa serves the dataset search in pages of at most 100.
+SEARCH_MAX_COUNT = 100
+SEARCH_DEFAULT_COUNT = 25
+
+
+class SortDirection(IntEnum):
+    ascending = 1
+    descending = -1
+
+
 class DatasetState(str, Enum):
     Ready = "ready"
     Loaded = "loaded"
@@ -647,13 +657,11 @@ async def search_datasets(
         alias="publishedTo",
         format="YYYY-MM-DD",
     ),
-    direction: int = Query(
-        1,
+    direction: SortDirection = Query(
+        SortDirection.ascending,
         description="Direction for sorting: 1 for ascending, -1 for descending.",
-        ge=-1,
-        le=1,
     ),
-    dataset_status: Optional[str] = Query(
+    dataset_status: Optional[DatasetState] = Query(
         None, description="Optional dataset status to filter on.", alias="status"
     ),
     like: Optional[str] = Query(
@@ -678,10 +686,23 @@ async def search_datasets(
         description="Filter datasets having at least one of these fields of science (case-insensitive).",
     ),
     offset: Optional[int] = Query(
-        None, description="Number of results to skip for pagination.", ge=0
+        None,
+        description=(
+            "Number of results to skip, 0 by default. It must be a multiple of "
+            "`count`, since results come in pages of `count`; any other offset "
+            "is refused with 400."
+        ),
+        ge=0,
     ),
     count: Optional[int] = Query(
-        None, description="Maximum number of results to return.", ge=1
+        None,
+        description=(
+            f"Maximum number of results to return, {SEARCH_DEFAULT_COUNT} by "
+            f"default and at most {SEARCH_MAX_COUNT}; a larger value is refused "
+            "with 422."
+        ),
+        ge=1,
+        le=SEARCH_MAX_COUNT,
     ),
     mimeTypes: Optional[List[MimeType]] = Query(
         None,
@@ -712,8 +733,27 @@ async def search_datasets(
 ):
     """
     Search datasets using MoMa API.
+
+    Results come in pages of `count`, so `offset` must be a multiple of
+    `count`: the reply then starts exactly at `offset`.
     """
     url = f"{MOMA_URL}datasets/"
+
+    # MoMa pages by page number and size, so only an offset on a page boundary
+    # can be served exactly; any other is refused rather than silently moved.
+    page_size = count if count is not None else SEARCH_DEFAULT_COUNT
+    start = offset or 0
+    if start % page_size:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=ErrorEnvelope(
+                code=status.HTTP_400_BAD_REQUEST,
+                error=(
+                    f"offset must be a multiple of count ({page_size}): "
+                    "results come in pages of count."
+                ),
+            ).model_dump(exclude_none=True),
+        )
 
     if (
         minSizeBytes is not None
@@ -776,7 +816,7 @@ async def search_datasets(
         params.append(("publishedTo", publishedDateTo.strftime("%Y-%m-%d")))
 
     if dataset_status is not None:
-        params.append(("status", dataset_status))
+        params.append(("status", dataset_status.value))
 
     if like:
         params.append(("like", like))
@@ -796,17 +836,13 @@ async def search_datasets(
     if maxSizeBytes is not None:
         params.append(("maxSizeBytes", maxSizeBytes))
 
-    # Convert offset/count to page/pageSize for MoMa (max pageSize is 100)
-    page_size = min(count, 100) if count is not None else 25
     params.append(("pageSize", page_size))
-
-    if offset is not None:
-        params.append(("page", (offset // page_size) + 1))
-    else:
-        params.append(("page", 1))
+    params.append(("page", start // page_size + 1))
 
     # Direction: MoMa expects 'asc' or 'desc'
-    params.append(("direction", "asc" if direction >= 0 else "desc"))
+    params.append(
+        ("direction", "asc" if direction is SortDirection.ascending else "desc")
+    )
 
     if mimeTypes:
         params += [("mimeTypes", m.value) for m in mimeTypes]
@@ -816,7 +852,7 @@ async def search_datasets(
         node_ids_count=len(nodeIds) if nodeIds else 0,
         page_size=page_size,
         offset=offset,
-        dataset_status=dataset_status,
+        dataset_status=dataset_status.value if dataset_status else None,
         like=like,
         license_filter=license_filter,
         fieldsOfScience=fieldsOfScience,
@@ -1667,10 +1703,13 @@ async def update_dataset(
     token_payload: dict[str, Any] = Depends(security.require_app_scope),
 ):
     """
-    Update datasets in Neo4j by:
-    1. Extracting Dataset nodes from AP
+    Update datasets in MoMa by:
+    1. Extracting the dataset's nodes and edges from the AP
     2. Verifying each Dataset node exists (lightweight check)
-    3. Sending everything to MoMa via POST /datasets/ (MoMa handles upsert)
+    3. Dropping every property whose value is null: a property sent as null
+       keeps its stored value, and an empty string blanks it
+    4. Marking the dataset ready, as `profile_stage` says
+    5. Sending everything to MoMa via POST /datasets/ (MoMa handles upsert)
     """
     ap_payload = wrapped.ap
     logger.info(

@@ -17,6 +17,20 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   `encodingFormat`, the list of their distinct MIME types. No environment
   variable changes (#7).
 
+### Changed
+
+- `GET /dataset/search` refuses with `422` a `status` other than `ready`,
+  `loaded` or `staged`, and a `direction` other than `1` or `-1`, where it
+  passed any `status` on to MoMa and took `direction=0` as ascending. The
+  OpenAPI document lists the accepted values. No environment variable
+  changes.
+- `GET /dataset/search` serves `offset` and `count` exactly or refuses
+  them. An `offset` that is not a multiple of `count` (of 25 when `count`
+  is not given) answers `400`, where the reply silently started at the
+  page boundary before it; a `count` above 100 answers `422`, where it was
+  cut to 100. A client that steps `offset` by `count` sees no change. No
+  environment variable changes (#97).
+
 ### Fixed
 
 - While a query from `POST /polyglot/query` or in-dataset discovery runs,

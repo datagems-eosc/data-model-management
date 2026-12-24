@@ -309,6 +309,12 @@ curl -X PUT \
 ```
 Example payload: [tests/update/dataset_profile/zoo_light.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/update/dataset_profile/zoo_light.json) (command path when running from `tests`: `update/dataset_profile/zoo_light.json`).
 
+Optional query parameter:
+- `profile_stage` (`light` or `heavy`): `heavy` marks the dataset `ready` even without a `cr:RecordSet`, and `light` never does.
+  Without it, the dataset is marked `ready` only when the AP holds a `cr:RecordSet`.
+
+A property sent as `null` is dropped, and keeps its stored value; send an empty string (`""`) to blank one.
+
 
 This updates the dataset with the light profile. The API returns:
 ```json
@@ -958,13 +964,28 @@ Parameters:
   `size` is the total size of the dataset's files in bytes, and `encodingFormat` the list of their distinct MIME types.
 - types: Filter by DatasetType (CSV, TextSet, ImageSet, ...).
 - orderBy: Field(s) to sort by: id, name, headline, size, version, datePublished, uploadedBy, status.
-- direction (int): 1 = ascending (default), -1 = descending.
-- publishedDateFrom (date YYYY-MM-DD): Minimum datePublished.
-- publishedDateTo (date YYYY-MM-DD): Maximum datePublished.
-- status (str, optional): Filter datasets based on their status.
+- direction (int): 1 = ascending (default), -1 = descending; any other value is refused with `422`.
+- publishedFrom (date YYYY-MM-DD): Minimum datePublished.
+- publishedTo (date YYYY-MM-DD): Maximum datePublished.
+- status (str, optional): Filter datasets based on their status: `ready`, `loaded` or `staged`; any other value is refused with `422`.
+- like (str): Free-text search over name, headline, keywords and description.
+  All words must match, each as a case-insensitive prefix (`clim` matches `Climate`); `*` and `?` are wildcards.
+  Results are ordered by relevance unless `orderBy` is set.
+- license (str): Datasets whose license contains this text, case-insensitive.
+- uploadedBy (str): Datasets uploaded by this user.
+- fieldsOfScience: Datasets having at least one of these fields of science, case-insensitive.
+- mimeTypes: Datasets with files of these MIME types (e.g. text/csv, application/pdf).
+- user_id (str): Datasets owned by this user; one user only.
+- offset (int, 0 or more): Number of results to skip, 0 by default.
+  Results come in pages of `count`, so `offset` must be a multiple of `count` (of 25 when `count` is not given); any other offset is refused with `400`.
+  The reply then starts exactly at `offset`.
+- count (int, 1 to 100): Maximum number of results to return, 25 by default; a larger value is refused with `422`.
+  The reply's `count` is the number of datasets it holds, fewer than asked on the last page, and `total` the number of datasets matching the search.
 - minSizeBytes (int, 0 or more): Minimum `size`, in bytes, inclusive.
 - maxSizeBytes (int, 0 or more): Maximum `size`, in bytes, inclusive.
   Datasets without a size never match either bound; a minimum above the maximum is refused with `400`.
+
+To page through all results, keep `count` fixed and step `offset` by `count`: `offset=0&count=50`, then `offset=50&count=50`, and so on until `offset` reaches `total`.
 
 ```bash
 curl -X 'GET' \
