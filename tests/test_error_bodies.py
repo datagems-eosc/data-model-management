@@ -231,6 +231,41 @@ def test_an_unreachable_moma_keeps_the_exception_out_of_the_body(client, monkeyp
     assert isinstance(entry["exc_info"], httpx.ConnectError)
 
 
+def test_an_unknown_dataset_answers_404_without_naming_the_database(
+    client, monkeypatch
+):
+    monkeypatch.setattr(httpx.AsyncClient, "get", _answer(404, json={}))
+
+    response = client.get("/api/v1/dataset/get/d1", headers=TOKEN)
+
+    assert response.status_code == 404
+    assert response.json()["error"] == "Dataset with ID d1 not found"
+
+
+def test_croissant_of_a_moma_reply_without_a_dataset_node_answers_502(
+    client, monkeypatch
+):
+    moma = {"nodes": [{"id": "f1", "labels": ["cr:FileObject"], "properties": {}}]}
+    monkeypatch.setattr(httpx.AsyncClient, "get", _answer(200, json=moma))
+    with capture_logs() as logs:
+        response = client.get(
+            "/api/v1/dataset/get/d1", params={"format": "croissant"}, headers=TOKEN
+        )
+
+    assert response.status_code == 502
+    body = response.json()
+    assert body["error"] == (
+        "The metadata of dataset d1 has no Dataset node, so it cannot be "
+        "converted to Croissant."
+    )
+    assert body["details"] == {"dataset_id": "d1", "source": "MoMa"}
+    assert any(
+        e["event"] == "MoMa reply has no Dataset node to convert"
+        and e["nodes_count"] == 1
+        for e in logs
+    )
+
+
 # (method, path, name in details.source, repository name, names an item)
 FORWARDING_ROUTES = [
     (

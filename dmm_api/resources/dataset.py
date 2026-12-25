@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
-from enum import Enum
+from enum import Enum, IntEnum
 import json
 import os
 import re
@@ -15,6 +15,7 @@ import shutil
 from dmm_api.config import CDD_URL, IDD_URL, MOMA_URL, QD_URL, REC_SYS_URL
 from dmm_api.logging_config import CORRELATION_HEADER, get_correlation_id
 from dmm_api.resources.converter import convertProfile
+from dmm_api.tools.PG2Croissant.mapper import NoDatasetNodeError
 from dmm_api.uploads import read_upload
 import requests
 import sqlglot
@@ -394,6 +395,8 @@ class DatasetProperty(str, Enum):
     access = "access"
     uploadedBy = "uploadedBy"
     status = "status"
+    size = "size"
+    encodingFormat = "encodingFormat"
     distribution = "distribution"  # Special value
     recordSet = "recordSet"  # Special value
 
@@ -407,6 +410,17 @@ class DatasetOrderBy(str, Enum):
     datePublished = "datePublished"
     uploadedBy = "uploadedBy"
     status = "status"
+
+
+# MoMa serves the dataset search in pages of at most 100; 25 is this
+# service's own default page size, and also MoMa's.
+SEARCH_MAX_COUNT = 100
+SEARCH_DEFAULT_COUNT = 25
+
+
+class SortDirection(IntEnum):
+    ascending = 1
+    descending = -1
 
 
 class DatasetState(str, Enum):
@@ -625,7 +639,12 @@ async def search_datasets(
         None, description="Filter datasets by their UUIDs."
     ),
     properties: Optional[List[DatasetProperty]] = Query(
-        None, description="List of Dataset properties to include."
+        None,
+        description=(
+            "List of Dataset properties to include. `size` is the total size "
+            "of the dataset's files in bytes; `encodingFormat` is the list of "
+            "their distinct MIME types."
+        ),
     ),
     types: Optional[List[DatasetType]] = Query(
         None, description="Filter datasets based on their types."
@@ -645,13 +664,11 @@ async def search_datasets(
         alias="publishedTo",
         format="YYYY-MM-DD",
     ),
-    direction: int = Query(
-        1,
+    direction: SortDirection = Query(
+        SortDirection.ascending,
         description="Direction for sorting: 1 for ascending, -1 for descending.",
-        ge=-1,
-        le=1,
     ),
-    dataset_status: Optional[str] = Query(
+    dataset_status: Optional[DatasetState] = Query(
         None, description="Optional dataset status to filter on.", alias="status"
     ),
     like: Optional[str] = Query(
@@ -676,14 +693,46 @@ async def search_datasets(
         description="Filter datasets having at least one of these fields of science (case-insensitive).",
     ),
     offset: Optional[int] = Query(
-        None, description="Number of results to skip for pagination.", ge=0
+        None,
+        description=(
+            "Number of results to skip, 0 by default. It must be a multiple of "
+            f"`count` (of {SEARCH_DEFAULT_COUNT} when `count` is not given), "
+            "since results come in pages of `count`; any other offset is "
+            "refused with 400."
+        ),
+        ge=0,
     ),
     count: Optional[int] = Query(
-        None, description="Maximum number of results to return.", ge=1
+        None,
+        description=(
+            f"Maximum number of results to return, {SEARCH_DEFAULT_COUNT} by "
+            f"default and at most {SEARCH_MAX_COUNT}; a larger value is refused "
+            "with 422."
+        ),
+        ge=1,
+        le=SEARCH_MAX_COUNT,
     ),
     mimeTypes: Optional[List[MimeType]] = Query(
         None,
         description="Filter datasets by file MIME types.",
+    ),
+    minSizeBytes: Optional[int] = Query(
+        None,
+        description=(
+            "Inclusive lower bound on the dataset `size`, in bytes. "
+            "Datasets without a size never match. A minimum above "
+            "`maxSizeBytes` is refused with 400."
+        ),
+        ge=0,
+    ),
+    maxSizeBytes: Optional[int] = Query(
+        None,
+        description=(
+            "Inclusive upper bound on the dataset `size`, in bytes. "
+            "Datasets without a size never match. A maximum below "
+            "`minSizeBytes` is refused with 400."
+        ),
+        ge=0,
     ),
     # A list, so that a repeated user_id can be refused rather than all but
     # one silently dropped.
@@ -694,8 +743,40 @@ async def search_datasets(
 ):
     """
     Search datasets using MoMa API.
+
+    Results come in pages of `count`, so `offset` must be a multiple of
+    `count`: the reply then starts exactly at `offset`.
     """
     url = f"{MOMA_URL}datasets/"
+
+    # MoMa pages by page number and size, so only an offset on a page boundary
+    # can be served exactly; any other is refused rather than silently moved.
+    page_size = count if count is not None else SEARCH_DEFAULT_COUNT
+    start = offset or 0
+    if start % page_size:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=ErrorEnvelope(
+                code=status.HTTP_400_BAD_REQUEST,
+                error=(
+                    f"offset must be a multiple of count ({page_size}): "
+                    "results come in pages of count."
+                ),
+            ).model_dump(exclude_none=True),
+        )
+
+    if (
+        minSizeBytes is not None
+        and maxSizeBytes is not None
+        and minSizeBytes > maxSizeBytes
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=ErrorEnvelope(
+                code=status.HTTP_400_BAD_REQUEST,
+                error="minSizeBytes must not be greater than maxSizeBytes.",
+            ).model_dump(exclude_none=True),
+        )
 
     # Build params as list of tuples to correctly handle repeated keys (e.g. nodeIds)
     params: list[tuple[str, Any]] = []
@@ -745,7 +826,7 @@ async def search_datasets(
         params.append(("publishedTo", publishedDateTo.strftime("%Y-%m-%d")))
 
     if dataset_status is not None:
-        params.append(("status", dataset_status))
+        params.append(("status", dataset_status.value))
 
     if like:
         params.append(("like", like))
@@ -759,17 +840,19 @@ async def search_datasets(
     if fieldsOfScience:
         params += [("fieldsOfScience", f) for f in fieldsOfScience]
 
-    # Convert offset/count to page/pageSize for MoMa (max pageSize is 100)
-    page_size = min(count, 100) if count is not None else 25
-    params.append(("pageSize", page_size))
+    if minSizeBytes is not None:
+        params.append(("minSizeBytes", minSizeBytes))
 
-    if offset is not None:
-        params.append(("page", (offset // page_size) + 1))
-    else:
-        params.append(("page", 1))
+    if maxSizeBytes is not None:
+        params.append(("maxSizeBytes", maxSizeBytes))
+
+    params.append(("pageSize", page_size))
+    params.append(("page", start // page_size + 1))
 
     # Direction: MoMa expects 'asc' or 'desc'
-    params.append(("direction", "asc" if direction >= 0 else "desc"))
+    params.append(
+        ("direction", "asc" if direction is SortDirection.ascending else "desc")
+    )
 
     if mimeTypes:
         params += [("mimeTypes", m.value) for m in mimeTypes]
@@ -779,10 +862,12 @@ async def search_datasets(
         node_ids_count=len(nodeIds) if nodeIds else 0,
         page_size=page_size,
         offset=offset,
-        dataset_status=dataset_status,
+        dataset_status=dataset_status.value if dataset_status else None,
         like=like,
         license_filter=license_filter,
         fieldsOfScience=fieldsOfScience,
+        min_size_bytes=minSizeBytes,
+        max_size_bytes=maxSizeBytes,
         timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
     )
 
@@ -881,11 +966,19 @@ async def search_datasets(
 @router.get("/dataset/get/{dataset_id}", response_model=DatasetSuccessEnvelope)
 async def get_dataset(
     dataset_id: str,
-    format: str = Query(None, alias="format"),
+    format: str = Query(
+        None,
+        alias="format",
+        description=(
+            "`croissant` returns the dataset as Croissant JSON-LD, with the "
+            "dataset profiler's context; the dataset's `size` is then a "
+            "QuantitativeValue in bytes (unitCode AD), left out when unknown."
+        ),
+    ),
     token: str = Depends(security.oauth2_scheme),
     token_payload: dict[str, Any] = Depends(security.require_app_scope),
 ):
-    """Return dataset with a specific ID from Neo4j via MoMa API"""
+    """Return the dataset with a specific ID, as stored in MoMa."""
     logger.info(
         "Fetching dataset from MoMa",
         dataset_id=dataset_id,
@@ -907,7 +1000,7 @@ async def get_dataset(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=ErrorEnvelope(
                         code=status.HTTP_404_NOT_FOUND,
-                        error=f"Dataset with ID {dataset_id} not found in Neo4j",
+                        error=f"Dataset with ID {dataset_id} not found",
                     ).model_dump(exclude_none=True),
                 )
 
@@ -923,12 +1016,31 @@ async def get_dataset(
             )
 
             if format == "croissant":
-                croissant_jsonld = convertProfile(pgjson=metadata)
+                try:
+                    croissant_jsonld = convertProfile(pgjson=metadata)
+                except NoDatasetNodeError:
+                    logger.error(
+                        "MoMa reply has no Dataset node to convert",
+                        dataset_id=dataset_id,
+                        nodes_count=len(metadata.get("nodes", [])),
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail=ErrorEnvelope(
+                            code=status.HTTP_502_BAD_GATEWAY,
+                            error=(
+                                f"The metadata of dataset {dataset_id} has no "
+                                "Dataset node, so it cannot be converted to "
+                                "Croissant."
+                            ),
+                            details={"dataset_id": dataset_id, "source": "MoMa"},
+                        ).model_dump(exclude_none=True),
+                    )
                 metadata = json.loads(croissant_jsonld)
 
             return DatasetSuccessEnvelope(
                 code=status.HTTP_200_OK,
-                message=f"Dataset with ID {dataset_id} retrieved successfully from Neo4j",
+                message=f"Dataset with ID {dataset_id} retrieved successfully",
                 dataset=metadata,
             )
 
@@ -1630,10 +1742,16 @@ async def update_dataset(
     token_payload: dict[str, Any] = Depends(security.require_app_scope),
 ):
     """
-    Update datasets in Neo4j by:
-    1. Extracting Dataset nodes from AP
-    2. Verifying each Dataset node exists (lightweight check)
-    3. Sending everything to MoMa via POST /datasets/ (MoMa handles upsert)
+    Updates datasets in MoMa. After extracting the dataset's nodes and edges
+    from the AP, it:
+    1. verifies that each Dataset node exists (lightweight check);
+    2. drops every node property whose value is null: a property sent as
+       null keeps its stored value. An empty string blanks a text property
+       such as `citeAs`; a list or `status` cannot be blanked, nor most
+       likely `datePublished`, which MoMa types as a date;
+    3. marks the dataset ready when `profile_stage` is `heavy`, or, without
+       `profile_stage`, when the AP holds a cr:RecordSet;
+    4. sends everything to MoMa via POST /datasets/ (MoMa handles upsert).
     """
     ap_payload = wrapped.ap
     logger.info(
@@ -1726,7 +1844,7 @@ async def update_dataset(
                         detail=ErrorEnvelope(
                             code=status.HTTP_404_NOT_FOUND,
                             error=(
-                                f"Dataset with ID {dataset_id} not found in Neo4j. "
+                                f"Dataset with ID {dataset_id} not found. "
                                 "Please register it first using /dataset/register."
                             ),
                         ).model_dump(exclude_none=True),
@@ -1782,10 +1900,29 @@ async def update_dataset(
                 ).model_dump(exclude_none=True),
             )
 
-        # Step 2: Ensure every node has a properties field (required by MoMa)
+        # Step 2: Ensure every node has a properties field (required by MoMa),
+        # and drop the properties whose value is null.
+        # TODO(#122): temporary. MoMa's schema refuses null, so a null sent on
+        # answered 502; dropped, the stored value is kept. Replace once DMM and
+        # MoMa agree on how a client removes a property. Until then each drop
+        # is logged as a warning, so the log collector shows which clients
+        # still send nulls.
         for node in filtered_nodes:
-            if "properties" not in node:
-                node["properties"] = {}
+            properties = node.get("properties") or {}
+            null_keys = sorted(
+                key for key, value in properties.items() if value is None
+            )
+            if null_keys:
+                logger.warning(
+                    "Dropped null properties from a dataset update",
+                    dataset_ids=dataset_ids,
+                    node_id=node.get("id"),
+                    labels=node.get("labels"),
+                    dropped_properties=null_keys,
+                )
+            node["properties"] = {
+                key: value for key, value in properties.items() if value is not None
+            }
 
         # Step 3: Decide whether this update completes profiling
         has_record_set = any(

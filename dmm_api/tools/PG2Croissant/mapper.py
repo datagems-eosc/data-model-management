@@ -1,7 +1,15 @@
+"""Maps the parsed property-graph profile to Croissant JSON-LD, for `convertProfile`."""
+
 from dmm_api.constants import CROISSANT_CONTEXT
 
 
+class NoDatasetNodeError(ValueError):
+    """The property graph holds no Dataset node, so there is nothing to map."""
+
+
 def map_to_croissant(datasets):
+    if not datasets:
+        raise NoDatasetNodeError("the property graph has no sc:Dataset node")
     for dataset in datasets:
         distribution = []
         recordSets = []
@@ -22,6 +30,18 @@ def map_to_croissant(datasets):
                 dataset_dict["@type"] = val
             elif key == "id":
                 dataset_dict["@id"] = val
+            elif key == "size":
+                # MoMa stores the dataset's size as a plain number of bytes,
+                # since a node property cannot hold an object; the profiler's
+                # Croissant states it as a QuantitativeValue, AD being the
+                # UN/CEFACT code for bytes, and leaves it out when unknown:
+                # absent, or null, which MoMa's schema allows.
+                if val is not None:
+                    dataset_dict["size"] = {
+                        "@type": "QuantitativeValue",
+                        "value": val,
+                        "unitCode": "AD",
+                    }
             else:
                 dataset_dict[key] = val
         if dataset_dict.get("@type") is None:
