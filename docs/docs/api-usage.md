@@ -313,13 +313,12 @@ Optional query parameter:
 - `profile_stage` (`light` or `heavy`): `heavy` marks the dataset `ready` even without a `cr:RecordSet`, and `light` never does.
   Without it, the dataset is marked `ready` only when the AP holds a `cr:RecordSet`.
 
-A property sent as `null` is dropped, and keeps its stored value.
+A node property sent as `null` is dropped, and keeps its stored value.
 There is no way to remove a property yet.
 An empty string (`""`) blanks a text property such as `citeAs`, `url` or `description`.
 A list (`keywords`, `inLanguage`, `fieldOfScience`, `encodingFormat`) or `status` cannot be blanked, nor most likely `datePublished`, which MoMa types as a date.
 
-
-This updates the dataset with the light profile. The API returns:
+The example above updates the dataset with the light profile. The API returns:
 ```json
 {
     "code": 200,
@@ -656,7 +655,7 @@ curl -X 'GET' \
   | python3 -m json.tool
 
 curl -X 'GET' \
-  'https://datagems-dev.scayle.es/dmm/api/v1/dataset/get/c893daaf-680f-4947-88e5-03fd61900795?properties=name' \
+  'https://datagems-dev.scayle.es/dmm/api/v1/dataset/get/c893daaf-680f-4947-88e5-03fd61900795' \
   -H 'accept: application/json' \
   -H "Authorization: Bearer $TOKEN" \
   | python3 -m json.tool
@@ -664,6 +663,9 @@ curl -X 'GET' \
 
 Optional query parameter:
 - `format` (str, default `None`): if `croissant`, the output will be given in Croissant format.
+  It uses the dataset profiler's JSON-LD context.
+  The dataset's `size` is given as `{"@type": "QuantitativeValue", "value": <bytes>, "unitCode": "AD"}`, `AD` being the UN/CEFACT code for bytes, and is left out when unknown.
+
 ```bash
 curl -X 'GET' \
   'https://datagems-dev.scayle.es/dmm/api/v1/dataset/get/c893daaf-680f-4947-88e5-03fd61900795?format=croissant' \
@@ -836,7 +838,7 @@ The API returns:
 
 {
     "code": 200,
-    "message": "Dataset with ID c893daaf-680f-4947-88e5-03fd61900795 retrieved successfully from Neo4j",
+    "message": "Dataset with ID c893daaf-680f-4947-88e5-03fd61900795 retrieved successfully",
     "dataset": {
         "nodes": [
             {

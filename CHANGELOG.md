@@ -27,6 +27,11 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   A `count` above 100 answers `422`, where it was cut to 100.
   A client that keeps `count` fixed and steps `offset` by `count` sees no change; one that does not changes to that.
   No environment variable changes (#123).
+- `GET /dataset/get/{dataset_id}?format=croissant` uses the dataset profiler's JSON-LD context, and gives the dataset's `size` as a `QuantitativeValue` in bytes (`unitCode` `AD`), as the profiler does; it is left out when unknown.
+  The `dg` prefix now expands to `https://datagems.eu/ns/`, where it was `http://datagems.eu/TBD/`, and relative IDs resolve against `https://datagems.eu/id/`, where it was `http://datagems.eu/example/`.
+  `examples` is no longer typed `@json`, and 30 profiler terms are added, among them `encodingFormat` and `unitCode`.
+  A client reading the dataset's `size` takes `size.value`, and one matching `dg:` terms by their full IRI uses the new namespace.
+  No environment variable changes (#123).
 
 ### Fixed
 
@@ -41,12 +46,15 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   argument arg1, FileObject <id> (data.csv), does not exist.`, where it
   answered `500`. In-dataset discovery reports the same reason in
   `content.query_error`. The file's path is only logged (#121).
-- `PUT /dataset/update` drops every property sent as `null` before writing the update, where it answered `502` because the metadata store refuses `null`.
+- `PUT /dataset/update` drops every node property sent as `null` before writing the update, where it answered `502` because the metadata store refuses `null`.
   A property sent as `null` keeps its stored value: there is no way to remove a property yet.
   An empty string (`""`) blanks a text property such as `citeAs`; a list or `status` cannot be blanked, nor most likely `datePublished`.
   Each drop is logged as a warning, `Dropped null properties from a dataset update`, with the node and the property keys.
   This is temporary, until how a client removes a property is agreed.
   The `404` for an unknown dataset no longer names the graph database.
+  No environment variable changes (#123).
+- `GET /dataset/get/{dataset_id}?format=croissant` answers `502` when the dataset's metadata in MoMa has no Dataset node, where it answered `500`.
+  The `404` for an unknown dataset reads `Dataset with ID {id} not found`, and the success message `Dataset with ID {id} retrieved successfully`: neither names the graph database any more.
   No environment variable changes (#123).
 
 ## [0.5.0] - 2026-12-16

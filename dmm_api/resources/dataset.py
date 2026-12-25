@@ -15,6 +15,7 @@ import shutil
 from dmm_api.config import CDD_URL, IDD_URL, MOMA_URL, QD_URL, REC_SYS_URL
 from dmm_api.logging_config import CORRELATION_HEADER, get_correlation_id
 from dmm_api.resources.converter import convertProfile
+from dmm_api.tools.PG2Croissant.mapper import NoDatasetNodeError
 from dmm_api.uploads import read_upload
 import requests
 import sqlglot
@@ -638,7 +639,12 @@ async def search_datasets(
         None, description="Filter datasets by their UUIDs."
     ),
     properties: Optional[List[DatasetProperty]] = Query(
-        None, description="List of Dataset properties to include."
+        None,
+        description=(
+            "List of Dataset properties to include. `size` is the total size "
+            "of the dataset's files in bytes; `encodingFormat` is the list of "
+            "their distinct MIME types."
+        ),
     ),
     types: Optional[List[DatasetType]] = Query(
         None, description="Filter datasets based on their types."
@@ -860,6 +866,8 @@ async def search_datasets(
         like=like,
         license_filter=license_filter,
         fieldsOfScience=fieldsOfScience,
+        min_size_bytes=minSizeBytes,
+        max_size_bytes=maxSizeBytes,
         timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
     )
 
@@ -958,11 +966,19 @@ async def search_datasets(
 @router.get("/dataset/get/{dataset_id}", response_model=DatasetSuccessEnvelope)
 async def get_dataset(
     dataset_id: str,
-    format: str = Query(None, alias="format"),
+    format: str = Query(
+        None,
+        alias="format",
+        description=(
+            "`croissant` returns the dataset as Croissant JSON-LD, with the "
+            "dataset profiler's context; the dataset's `size` is then a "
+            "QuantitativeValue in bytes (unitCode AD), left out when unknown."
+        ),
+    ),
     token: str = Depends(security.oauth2_scheme),
     token_payload: dict[str, Any] = Depends(security.require_app_scope),
 ):
-    """Return dataset with a specific ID from Neo4j via MoMa API"""
+    """Return the dataset with a specific ID, as stored in MoMa."""
     logger.info(
         "Fetching dataset from MoMa",
         dataset_id=dataset_id,
@@ -984,7 +1000,7 @@ async def get_dataset(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=ErrorEnvelope(
                         code=status.HTTP_404_NOT_FOUND,
-                        error=f"Dataset with ID {dataset_id} not found in Neo4j",
+                        error=f"Dataset with ID {dataset_id} not found",
                     ).model_dump(exclude_none=True),
                 )
 
@@ -1000,12 +1016,31 @@ async def get_dataset(
             )
 
             if format == "croissant":
-                croissant_jsonld = convertProfile(pgjson=metadata)
+                try:
+                    croissant_jsonld = convertProfile(pgjson=metadata)
+                except NoDatasetNodeError:
+                    logger.error(
+                        "MoMa reply has no Dataset node to convert",
+                        dataset_id=dataset_id,
+                        nodes_count=len(metadata.get("nodes", [])),
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail=ErrorEnvelope(
+                            code=status.HTTP_502_BAD_GATEWAY,
+                            error=(
+                                f"The metadata of dataset {dataset_id} has no "
+                                "Dataset node, so it cannot be converted to "
+                                "Croissant."
+                            ),
+                            details={"dataset_id": dataset_id, "source": "MoMa"},
+                        ).model_dump(exclude_none=True),
+                    )
                 metadata = json.loads(croissant_jsonld)
 
             return DatasetSuccessEnvelope(
                 code=status.HTTP_200_OK,
-                message=f"Dataset with ID {dataset_id} retrieved successfully from Neo4j",
+                message=f"Dataset with ID {dataset_id} retrieved successfully",
                 dataset=metadata,
             )
 
@@ -1707,16 +1742,16 @@ async def update_dataset(
     token_payload: dict[str, Any] = Depends(security.require_app_scope),
 ):
     """
-    Update datasets in MoMa: after extracting the dataset's nodes and edges
-    from the AP,
-    1. Verifying each Dataset node exists (lightweight check)
-    2. Dropping every property whose value is null: a property sent as null
-       keeps its stored value. An empty string blanks a text property such as
-       `citeAs`; a list or `status` cannot be blanked, nor most likely
-       `datePublished`, which MoMa types as a date.
-    3. Marking the dataset ready when `profile_stage` is `heavy`, or, without
-       `profile_stage`, when the AP holds a cr:RecordSet
-    4. Sending everything to MoMa via POST /datasets/ (MoMa handles upsert)
+    Updates datasets in MoMa. After extracting the dataset's nodes and edges
+    from the AP, it:
+    1. verifies that each Dataset node exists (lightweight check);
+    2. drops every node property whose value is null: a property sent as
+       null keeps its stored value. An empty string blanks a text property
+       such as `citeAs`; a list or `status` cannot be blanked, nor most
+       likely `datePublished`, which MoMa types as a date;
+    3. marks the dataset ready when `profile_stage` is `heavy`, or, without
+       `profile_stage`, when the AP holds a cr:RecordSet;
+    4. sends everything to MoMa via POST /datasets/ (MoMa handles upsert).
     """
     ap_payload = wrapped.ap
     logger.info(
