@@ -309,8 +309,16 @@ curl -X PUT \
 ```
 Example payload: [tests/update/dataset_profile/zoo_light.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/update/dataset_profile/zoo_light.json) (command path when running from `tests`: `update/dataset_profile/zoo_light.json`).
 
+Optional query parameter:
+- `profile_stage` (`light` or `heavy`): `heavy` marks the dataset `ready` even without a `cr:RecordSet`, and `light` never does.
+  Without it, the dataset is marked `ready` only when the AP holds a `cr:RecordSet`.
 
-This updates the dataset with the light profile. The API returns:
+A node property sent as `null` is dropped, and keeps its stored value.
+There is no way to remove a property yet.
+An empty string (`""`) blanks a text property such as `citeAs`, `url` or `description`.
+A list (`keywords`, `inLanguage`, `fieldOfScience`, `encodingFormat`) or `status` cannot be blanked, nor most likely `datePublished`, which MoMa types as a date.
+
+The example above updates the dataset with the light profile. The API returns:
 ```json
 {
     "code": 200,
@@ -647,7 +655,7 @@ curl -X 'GET' \
   | python3 -m json.tool
 
 curl -X 'GET' \
-  'https://datagems-dev.scayle.es/dmm/api/v1/dataset/get/c893daaf-680f-4947-88e5-03fd61900795?properties=name' \
+  'https://datagems-dev.scayle.es/dmm/api/v1/dataset/get/c893daaf-680f-4947-88e5-03fd61900795' \
   -H 'accept: application/json' \
   -H "Authorization: Bearer $TOKEN" \
   | python3 -m json.tool
@@ -655,6 +663,9 @@ curl -X 'GET' \
 
 Optional query parameter:
 - `format` (str, default `None`): if `croissant`, the output will be given in Croissant format.
+  It uses the dataset profiler's JSON-LD context.
+  The dataset's `size` is given as `{"@type": "QuantitativeValue", "value": <bytes>, "unitCode": "AD"}`, `AD` being the UN/CEFACT code for bytes, and is left out when unknown.
+
 ```bash
 curl -X 'GET' \
   'https://datagems-dev.scayle.es/dmm/api/v1/dataset/get/c893daaf-680f-4947-88e5-03fd61900795?format=croissant' \
@@ -668,7 +679,7 @@ The API returns:
 ```json
 {
     "code": 200,
-    "message": "Datasets retrieved successfully",
+    "message": "5 datasets retrieved successfully",
     "datasets": [
         {
             "nodes": [
@@ -827,7 +838,7 @@ The API returns:
 
 {
     "code": 200,
-    "message": "Dataset with ID c893daaf-680f-4947-88e5-03fd61900795 retrieved successfully from Neo4j",
+    "message": "Dataset with ID c893daaf-680f-4947-88e5-03fd61900795 retrieved successfully",
     "dataset": {
         "nodes": [
             {
@@ -954,13 +965,32 @@ You can filter the dataset, selecting the properties and sorting the results. Al
 
 Parameters:
 - nodeIds: UUID(s) to fetch.
-- properties: Which dataset properties to include (e.g. url, country, name, archivedAt, datePublished).
+- properties: Which dataset properties to include (e.g. url, country, name, archivedAt, datePublished, size, encodingFormat).
+  `size` is the total size of the dataset's files in bytes, and `encodingFormat` the list of their distinct MIME types.
 - types: Filter by DatasetType (CSV, TextSet, ImageSet, ...).
 - orderBy: Field(s) to sort by: id, name, headline, size, version, datePublished, uploadedBy, status.
-- direction (int): 1 = ascending (default), -1 = descending.
-- publishedDateFrom (date YYYY-MM-DD): Minimum datePublished.
-- publishedDateTo (date YYYY-MM-DD): Maximum datePublished.
-- status (str, optional): Filter datasets based on their status.
+- direction (int): 1 = ascending (default), -1 = descending; any other value is refused with `422`.
+- publishedFrom (date YYYY-MM-DD): Minimum datePublished.
+- publishedTo (date YYYY-MM-DD): Maximum datePublished.
+- status (str, optional): Filter datasets based on their status: `ready`, `loaded` or `staged`; any other value is refused with `422`.
+- like (str): Free-text search over name, headline, keywords and description.
+  All words must match, each as a case-insensitive prefix (`clim` matches `Climate`); `*` and `?` are wildcards.
+  Results are ordered by relevance unless `orderBy` is set.
+- license (str): Datasets whose license contains this text, case-insensitive.
+- uploadedBy (str): Datasets uploaded by this user.
+- fieldsOfScience: Datasets having at least one of these fields of science, case-insensitive.
+- mimeTypes: Datasets with files of these MIME types (e.g. text/csv, application/pdf).
+- user_id (str): Datasets owned by this user; one user only.
+- offset (int, 0 or more): Number of results to skip, 0 by default.
+  Results come in pages of `count`, so `offset` must be a multiple of `count` (of 25 when `count` is not given); any other offset is refused with `400`.
+  The reply then starts exactly at `offset`.
+- count (int, 1 to 100): Maximum number of results to return, 25 by default; a larger value is refused with `422`.
+  The reply's `count` is the number of datasets it holds, fewer than asked on the last page, and `total` the number of datasets matching the search.
+- minSizeBytes (int, 0 or more): Minimum `size`, in bytes, inclusive.
+- maxSizeBytes (int, 0 or more): Maximum `size`, in bytes, inclusive.
+  Datasets without a size never match either bound; a minimum above the maximum is refused with `400`.
+
+To page through all results, keep `count` fixed and step `offset` by `count`: `offset=0&count=50`, then `offset=50&count=50`, and so on until `offset` reaches `total`.
 
 ```bash
 curl -X 'GET' \
@@ -974,7 +1004,7 @@ The API returns:
 ```json
 {
     "code": 200,
-    "message": "Datasets retrieved successfully",
+    "message": "5 datasets retrieved successfully",
     "datasets": [
         {
             "nodes": [
@@ -996,6 +1026,16 @@ The API returns:
     "count": 5,
     "total": 5
 }
+```
+
+The datasets between 1 MB and 50 MB, with their name, size and file types:
+
+```bash
+curl -X 'GET' \
+  'https://datagems-dev.scayle.es/dmm/api/v1/dataset/search?minSizeBytes=1000000&maxSizeBytes=50000000&properties=name&properties=size&properties=encodingFormat' \
+  -H 'accept: application/json' \
+  -H "Authorization: Bearer $TOKEN" \
+  | python3 -m json.tool
 ```
 
 ## 7) Query a Dataset
