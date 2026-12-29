@@ -1,7 +1,10 @@
+"""DELETE /aplog/delete/{ap_id} removes what belongs to the AP alone (#90)."""
+
 import json
 import re
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 import dmm_api.resources.security as security
@@ -56,43 +59,60 @@ class Grafeo:
     def execute(self, tx_id, query):
         assert tx_id == "test-tx"
         self.queries.append(query)
-        if "RETURN DISTINCT id(ap) AS ap_id" in query:
-            ap_literal = next(
-                line.split(" = ", 1)[1]
-                for line in query.splitlines()
-                if "WHERE ap.id = " in line
-            )
-            ap_id = self.ap_ids.get(json.loads(ap_literal))
-            return {
-                "columns": ["ap_id", "node_id", "labels"],
-                "rows": []
-                if ap_id is None
-                else [
-                    [ap_id, node_id, labels] for node_id, labels in self.nodes.items()
-                ],
-            }
+        id_lists = [json.loads(ids) for ids in re.findall(r" IN (\[[\d, ]*\])", query)]
+        if query.endswith("DETACH DELETE n"):
+            assert query == f"MATCH (n) WHERE id(n) IN {id_lists[0]} DETACH DELETE n"
+            for node_id in id_lists[0]:
+                if node_id == self.fail_on:
+                    raise RuntimeError("delete failed")
+                self.staged.append(node_id)
+            return {"rows": []}
+        assert query.endswith(" RETURN DISTINCT id(n) AS id"), query
+        found = {node_id for node_id in self.find(query, id_lists)}
+        return {"columns": ["id"], "rows": [[node_id] for node_id in found]}
 
-        if "RETURN r, labels(a) AS source_labels" in query:
-            ids_match = re.search(r"id\(a\) IN \[([\d, ]+)\]", query)
-            ids = {int(node_id) for node_id in ids_match[1].split(", ")}
-            return {
-                "columns": ["r", "source_labels", "target_labels"],
-                "rows": [
-                    [rel, self.nodes[rel["_source"]], self.nodes[rel["_target"]]]
-                    for rel in self.relationships
-                    if rel["_source"] in ids or rel["_target"] in ids
-                ],
-            }
+    def find(self, query, id_lists):
+        """The nodes n that one of the delete's queries matches."""
+        if query.startswith("MATCH (op)-[:output]->(n:ResultType) WHERE id(op) IN"):
+            return [
+                target
+                for source, target in self.links("output")
+                if source in id_lists[0] and "ResultType" in self.nodes[target]
+            ]
+        if query.startswith("MATCH (n)--(other) WHERE id(n) IN"):
+            ends = [(rel["_source"], rel["_target"]) for rel in self.relationships]
+            ends += [(target, source) for source, target in ends]
+            return [n for n, o in ends if n in id_lists[0] and o not in id_lists[1]]
 
-        match = re.fullmatch(
-            r"MATCH \(n\) WHERE id\(n\) = (\d+) DETACH DELETE n", query
-        )
-        assert match, query
-        node_id = int(match[1])
-        if node_id == self.fail_on:
-            raise RuntimeError("delete failed")
-        self.staged.append(node_id)
-        return {"rows": []}
+        literal = re.search(r'\.id (=|<>) ("(?:[^"\\]|\\.)*")', query)
+        ap = self.ap_ids.get(json.loads(literal[2]))
+        if query.startswith("MATCH (n:Analytical_Pattern) WHERE n.id ="):
+            return [] if ap is None else [ap]
+        if query.startswith("MATCH (n:Task)-[:is_accomplished_by]->(ap:Analytical"):
+            parts = [
+                (n, a)
+                for n, a in self.links("is_accomplished_by")
+                if "Task" in self.nodes[n]
+            ]
+        else:
+            assert query.startswith("MATCH (ap:Analytical_Pattern)-[:consist_of]->(n)")
+            parts = [(n, a) for a, n in self.links("consist_of")]
+        if literal[1] == "<>":
+            return [n for n, a in parts if n in id_lists[0] and a != ap]
+        if "'Operator'" in query:
+            parts = [
+                (n, a)
+                for n, a in parts
+                if any(label.endswith("Operator") for label in self.nodes[n])
+            ]
+        return [n for n, a in parts if a == ap]
+
+    def links(self, kind):
+        return [
+            (rel["_source"], rel["_target"])
+            for rel in self.relationships
+            if rel["_type"] == kind
+        ]
 
     def commit(self, tx_id):
         assert tx_id == "test-tx"
@@ -148,7 +168,6 @@ def test_delete_ap_keeps_other_aps_and_shared_components(client, grafeo):
             9: ["dg__DatabaseConnection"],
             10: ["Operator"],
             11: ["Operator"],
-            12: ["Operator"],
         }
     )
     for source, target, kind in [
@@ -159,8 +178,8 @@ def test_delete_ap_keeps_other_aps_and_shared_components(client, grafeo):
         (4, 9, "contained_in"),
         (2, 10, "consist_of"),
         (7, 10, "consist_of"),
+        (7, 11, "consist_of"),
         (10, 11, "follows"),
-        (3, 12, "follows"),
         (1, 7, "is_accomplished_by"),
         (3, 11, "follows"),
     ]:
@@ -171,7 +190,39 @@ def test_delete_ap_keeps_other_aps_and_shared_components(client, grafeo):
     assert response.status_code == 200
     assert set(grafeo.nodes) == {0, 1, 4, 5, 6, 7, 8, 9, 10, 11}
     remaining_links = {rel["_id"] for rel in grafeo.relationships}
-    assert remaining_links == {0, 4, 5, 6, 7, 8, 9, 11, 12, 14}
+    assert remaining_links == {0, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14}
+
+
+def test_delete_ap_keeps_a_file_set_only_it_reads(client, grafeo):
+    grafeo.nodes[6] = ["cr__FileSet"]
+    grafeo.add_relationship(6, 3, "input")
+    grafeo.add_relationship(5, 6, "distribution")
+
+    response = client.delete(f"{DELETE}del-ap", headers=TOKEN)
+
+    assert response.status_code == 200
+    assert set(grafeo.nodes) == {0, 4, 5, 6}
+
+
+def test_delete_ap_removes_its_results_but_not_shared_ones(client, grafeo):
+    grafeo.nodes.update({6: ["ResultType"], 7: ["ResultType"], 8: ["Operator"]})
+    grafeo.add_relationship(3, 6, "output")
+    grafeo.add_relationship(3, 7, "output")
+    grafeo.add_relationship(8, 7, "output")
+
+    response = client.delete(f"{DELETE}del-ap", headers=TOKEN)
+
+    assert response.status_code == 200
+    assert set(grafeo.nodes) == {0, 4, 5, 7, 8}
+
+
+def test_delete_ap_keeps_a_dataset_written_as_one_of_its_steps(client, grafeo):
+    grafeo.add_relationship(2, 5, "consist_of")
+
+    response = client.delete(f"{DELETE}del-ap", headers=TOKEN)
+
+    assert response.status_code == 200
+    assert set(grafeo.nodes) == {0, 4, 5}
 
 
 def test_delete_an_ap_with_internal_id_zero_and_no_task(client, grafeo):
@@ -189,16 +240,7 @@ def test_delete_missing_ap_returns_404(client, grafeo):
     response = client.delete(f"{DELETE}missing", headers=TOKEN)
 
     assert response.status_code == 404
-    assert grafeo.staged == []
-    assert grafeo.rolled_back
-
-
-def test_delete_ap_refuses_invalid_grafeo_data_before_writing(client, grafeo):
-    grafeo.nodes[3] = None
-
-    response = client.delete(f"{DELETE}del-ap", headers=TOKEN)
-
-    assert response.status_code == 500
+    assert response.json()["error"] == "AP log with id 'missing' not found"
     assert grafeo.staged == []
     assert grafeo.rolled_back
 
@@ -219,7 +261,10 @@ def test_delete_ap_rolls_back_when_a_delete_fails(client, grafeo):
 
 
 def test_delete_ap_requires_a_transaction(client, grafeo, monkeypatch):
-    monkeypatch.setattr(dataset, "grafeo_begin", lambda: None)
+    def refuse():
+        raise requests.HTTPError("404 Client Error")
+
+    monkeypatch.setattr(dataset, "grafeo_begin", refuse)
 
     response = client.delete(f"{DELETE}del-ap", headers=TOKEN)
 

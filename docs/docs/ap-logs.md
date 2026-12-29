@@ -285,9 +285,11 @@ When the AP already exist in Grafeo, the API returns :
 
 ## 4) Delete an AP
 
-The endpoint deletes the AP, its private nodes, and their relationships in
-one Grafeo transaction. It preserves shared AP data, users, datasets, file
-objects, and database connections. A missing AP returns `404`.
+The endpoint deletes the AP, its tasks, its operators and their `ResultType` outputs, with their relationships.
+A task, operator or result that another AP uses is kept.
+Everything else the AP refers to is kept: users, datasets, files (its output files included) and database connections.
+Either all of it is deleted or nothing is.
+An unknown AP returns `404`.
 
 ```bash
 curl -X 'DELETE' \

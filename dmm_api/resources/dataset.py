@@ -3745,116 +3745,48 @@ def split_conditions(expr):
         yield expr
 
 
-_APLOG_PROTECTED_LABELS = {
-    "User",
-    "sc__Dataset",
-    "cr__FileObject",
-    "dg__DatabaseConnection",
-}
-_APLOG_COMPONENT_LINKS = {
-    "consist_of",
-    "distribution",
-    "input",
-    "output",
-    "follows",
-    "contained_in",
-}
+_IS_OPERATOR = (
+    "ANY(label IN labels(n) WHERE label = 'Operator' OR label ENDS WITH '_Operator')"
+)
+# The nodes that make up an AP, as n, each with the condition n must meet: an
+# AP comes from a client, who could write any node as one of its steps.
+_APLOG_PARTS = (
+    ("(n:Task)-[:is_accomplished_by]->(ap:Analytical_Pattern)", "true"),
+    ("(ap:Analytical_Pattern)-[:consist_of]->(n)", _IS_OPERATOR),
+)
 
 
-def _aplog_internal_id(value: object) -> int:
-    if type(value) is not int or value < 0:
-        raise ValueError("Grafeo returned an invalid internal ID for AP deletion")
-    return value
+def _aplog_own_nodes(tx_id: str, ap_id: str) -> list[int]:
+    """The internal IDs of the AP and of what belongs to it alone: its tasks,
+    its operators and their ResultType outputs. Empty when there is no such AP.
 
+    It names what to delete rather than what to keep, so a dataset's nodes are
+    never among them. Each query follows one relationship from the AP's own
+    nodes: a walk through its files and datasets reaches every other AP that
+    uses them, and exhausts Grafeo's memory.
+    """
 
-def _aplog_labels(value: object) -> set[str]:
-    if not isinstance(value, list) or not all(
-        isinstance(label, str) for label in value
-    ):
-        raise ValueError("Grafeo returned invalid node labels for AP deletion")
-    return set(value)
+    def ids(query: str) -> set[int]:
+        rows = _run_grafeo_query_in_tx(tx_id, f"{query} RETURN DISTINCT id(n) AS id")
+        return {row["id"] for row in rows}
 
-
-def _aplog_reachable_nodes(
-    roots: set[int], neighbors: dict[int, set[int]], allowed: set[int]
-) -> set[int]:
-    reached = set()
-    pending = list(roots & allowed)
-    while pending:
-        node_id = pending.pop()
-        if node_id not in reached:
-            reached.add(node_id)
-            pending.extend((neighbors[node_id] & allowed) - reached)
-    return reached
-
-
-def _aplog_delete_node_ids(tx_id, ap_id: int, candidates: list[dict]) -> list[int]:
-    """Find the AP's private nodes without traversing shared nodes."""
-    eligible = set()
-    for row in candidates:
-        if _aplog_internal_id(row["ap_id"]) != ap_id:
-            raise ValueError("Grafeo returned more than one matching AP")
-        node_id = _aplog_internal_id(row["node_id"])
-        labels = _aplog_labels(row["labels"])
-        if _APLOG_PROTECTED_LABELS & labels:
-            continue
-        if node_id == ap_id or "Analytical_Pattern" not in labels:
-            eligible.add(node_id)
-    if ap_id not in eligible:
-        raise ValueError("Grafeo did not return a deletable AP")
-
-    ids = ", ".join(str(node_id) for node_id in sorted(eligible))
-    relationships = _run_grafeo_query_in_tx(
-        tx_id,
-        f"""
-        MATCH (a)-[r]->(b)
-        WHERE id(a) IN [{ids}] OR id(b) IN [{ids}]
-        RETURN r, labels(a) AS source_labels, labels(b) AS target_labels
-        """,
-    )
-    neighbors: dict[int, set[int]] = {node_id: set() for node_id in eligible}
-    owned = set()
-    shared = set()
-    for row in relationships:
-        relationship = row["r"]
-        source = _aplog_internal_id(relationship["_source"])
-        target = _aplog_internal_id(relationship["_target"])
-        kind = relationship["_type"]
-        if not isinstance(kind, str):
-            raise ValueError(
-                "Grafeo returned an invalid relationship type for AP deletion"
+    ap = f'"{escape_cypher_string(ap_id)}"'
+    own = ids(f"MATCH (n:Analytical_Pattern) WHERE n.id = {ap}")
+    if not own:
+        return []
+    for pattern, condition in _APLOG_PARTS:
+        parts = ids(f"MATCH {pattern} WHERE ap.id = {ap} AND {condition}")
+        if parts:
+            own |= parts - ids(
+                f"MATCH {pattern} WHERE id(n) IN {sorted(parts)} AND ap.id <> {ap}"
             )
-        if kind == "consist_of":
-            if source == ap_id:
-                owned.add(target)
-            elif target != ap_id and "Analytical_Pattern" in _aplog_labels(
-                row["source_labels"]
-            ):
-                shared.add(target)
-        if kind == "is_accomplished_by":
-            if target == ap_id:
-                owned.add(source)
-            elif source != ap_id and "Analytical_Pattern" in _aplog_labels(
-                row["target_labels"]
-            ):
-                shared.add(source)
-
-        if (
-            source in neighbors
-            and target in neighbors
-            and (
-                kind in _APLOG_COMPONENT_LINKS
-                or (kind == "is_accomplished_by" and target == ap_id)
-            )
-        ):
-            neighbors[source].add(target)
-            neighbors[target].add(source)
-
-    # Keep components reachable from another AP's nodes. The requested AP
-    # and its exclusively owned nodes form the boundary of that traversal.
-    shared_scope = eligible - {ap_id} - (owned - shared)
-    shared = _aplog_reachable_nodes(shared, neighbors, shared_scope)
-    return sorted(_aplog_reachable_nodes({ap_id}, neighbors, eligible - shared))
+    results = ids(f"MATCH (op)-[:output]->(n:ResultType) WHERE id(op) IN {sorted(own)}")
+    if results:
+        own |= results - ids(
+            f"MATCH (n)--(other) WHERE id(n) IN {sorted(results)} "
+            f"AND NOT id(other) IN {sorted(own)}"
+        )
+    return sorted(own)
 
 
 @router.delete("/aplog/delete/{ap_id}", status_code=status.HTTP_200_OK)
@@ -3863,52 +3795,32 @@ async def delete_aplog(
     token: str = Depends(security.oauth2_scheme),
     token_payload: dict[str, Any] = Depends(security.require_app_scope),
 ):
-    links = "|".join(sorted(_APLOG_COMPONENT_LINKS))
-    fetch_query = f"""
-        MATCH (ap:Analytical_Pattern)
-        WHERE ap.id = "{escape_cypher_string(ap_id)}"
-        OPTIONAL MATCH (t:Task)-[:is_accomplished_by]->(ap)
-        WITH ap, COLLECT(DISTINCT t) AS tasks
-        OPTIONAL MATCH (ap)-[:{links}*0..5]-(n)
-        WITH ap, tasks, COLLECT(DISTINCT n) AS downstream
-        WITH ap, tasks + downstream + [ap] AS candidates
-        UNWIND candidates AS candidate
-        RETURN DISTINCT id(ap) AS ap_id, id(candidate) AS node_id, labels(candidate) AS labels
-    """
     tx_id = None
     try:
         tx_id = grafeo_begin()
-        if tx_id is None:
-            raise RuntimeError("Grafeo transactions are required to delete AP logs")
-        rows = _run_grafeo_query_in_tx(tx_id, fetch_query)
-        if not rows:
+        own = _aplog_own_nodes(tx_id, ap_id)
+        if not own:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"AP with id '{ap_id}' not found in Grafeo.",
+                detail=f"AP log with id '{ap_id}' not found",
             )
-
-        ap_internal_id = _aplog_internal_id(rows[0]["ap_id"])
-        for node_id in _aplog_delete_node_ids(tx_id, ap_internal_id, rows):
-            _run_grafeo_query_in_tx(
-                tx_id, f"MATCH (n) WHERE id(n) = {node_id} DETACH DELETE n"
-            )
-
+        _run_grafeo_query_in_tx(
+            tx_id, f"MATCH (n) WHERE id(n) IN {own} DETACH DELETE n"
+        )
         grafeo_commit(tx_id)
         tx_id = None
 
     except HTTPException:
         raise
     except Exception:
+        logger.exception("AP log delete failed", ap_id=ap_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to delete AP log with id '{ap_id}'",
         )
     finally:
         if tx_id is not None:
-            try:
-                grafeo_rollback(tx_id)
-            except Exception:
-                logger.exception("AP log delete rollback failed")
+            grafeo_rollback(tx_id)
 
     return {
         "code": 200,
