@@ -51,6 +51,7 @@ class ErrorCode(Enum):
     VALIDATION_ERROR = 422, "user"
     REQUEST_REFUSED = 400, "system"
     UPSTREAM_REFUSED = 424, "system"
+    AP_EXECUTION_FAILED = 424, "user"
     INTERNAL_ERROR = 500, "system"
     UPSTREAM_FAILED = 502, "system"
     DATASET_NOT_CONVERTIBLE = 502, "system"
@@ -154,6 +155,14 @@ class ApiError(HTTPException):
         return error_body(
             self.code, self.detail, context=self.context, causes=self.causes
         )
+
+    def error_object(self) -> dict[str, Any]:
+        """The error as another body or a log holds it: with its status, and
+        without the names kept for clients from before the common format."""
+        body = self.body()
+        del body["error"]
+        body.pop("details", None)
+        return {"statusCode": self.status_code, **body}
 
 
 # What the framework raises itself. Its own texts are not passed on: they can

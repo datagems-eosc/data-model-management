@@ -530,8 +530,10 @@ def polyglot_query(client, monkeypatch, query, content_url):
             },
         }
 
-    # MoMa would supply the query and its sources; no test may reach it.
+    # MoMa would supply the query and its sources, and Grafeo record the run;
+    # no test may reach them.
     monkeypatch.setattr(dataset, "extract_query_from_AP", query_builder)
+    monkeypatch.setattr(dataset, "store_AP_in_grafeo", lambda ap: None)
     return client.post(
         "/api/v1/polyglot/query",
         content=QUERY_MIXED,
@@ -676,7 +678,6 @@ def test_polyglot_saves_results_for_a_mixed_query_with_multiple_scopes(
 
     monkeypatch.setattr(dataset, "upload_csv_to_results", upload_csv)
     monkeypatch.setattr(dataset, "upload_ap_to_results", lambda *args: None)
-    monkeypatch.setattr(dataset, "store_AP_in_grafeo", lambda ap: None)
     response = polyglot_query(
         client,
         monkeypatch,

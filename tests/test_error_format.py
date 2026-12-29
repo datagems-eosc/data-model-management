@@ -119,6 +119,21 @@ REFUSED = [
         for request, code in ((BAD_FILE, "INVALID_BODY"), (BAD_AP_FILE, "INVALID_AP"))
     ],
     ("POST", "/dataset-recsys/recommend", BAD_FILE, 400, "INVALID_BODY"),
+    # No step of the kind in-dataset discovery runs, and no AP to add one to.
+    (
+        "POST",
+        "/in-dataset-discovery/text2sql",
+        {"json": _ap("Analytical_Pattern", "Task")},
+        400,
+        "INVALID_AP",
+    ),
+    (
+        "POST",
+        "/in-dataset-discovery/explore",
+        {"json": _ap("NLQ_Operator", "Task")},
+        400,
+        "INVALID_AP",
+    ),
 ]
 
 
@@ -263,6 +278,7 @@ def test_a_query_whose_file_cannot_be_looked_up(
         return httpx.Response(answers, text=SECRET, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx.AsyncClient, "get", answer)
+    monkeypatch.setattr(dataset, "store_AP_in_grafeo", lambda ap: None)
     response = client.post(
         "/api/v1/polyglot/query",
         json=json.loads((TESTS / "query" / "query_CSV.json").read_text()),

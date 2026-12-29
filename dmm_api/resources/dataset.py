@@ -25,6 +25,13 @@ from sqlglot.optimizer import optimize
 from sqlglot.optimizer.scope import traverse_scope
 from sqlglot import expressions as exp
 
+from dmm_api.tools.AP.outcome import (
+    FAILED,
+    SKIPPED,
+    SUCCEEDED,
+    execution_report,
+    with_outcome,
+)
 from dmm_api.tools.AP.log_AP import (
     GRAFEO_HEADERS,
     APAlreadyStored,
@@ -65,6 +72,7 @@ import dmm_api.resources.security as security
 from ..tools.AP.parse_AP import (
     extract_from_AP,
     extract_user_id_from_ap,
+    is_operator,
     APRequest,
     json_to_graph,
 )
@@ -461,6 +469,10 @@ class _QueryRefused(ValueError):
 
     Its message says what to change, and reaches the caller.
     """
+
+
+class _NothingToRun(_QueryRefused):
+    """An AP that gives no query this service can run, so no run started."""
 
 
 # `source` is the service's repository name, as the platform's error format
@@ -1781,26 +1793,105 @@ async def update_dataset(
     )
 
 
-def _store_reply_ap(
-    service_name: str, response: httpx.Response, reply: Any
-) -> APRequest | None:
-    """Store the AP of a called service's successful reply in Grafeo.
+def _store_run(
+    service_name: str,
+    ap: APRequest,
+    steps: dict[str, str],
+    error: dict[str, Any] | None = None,
+) -> None:
+    """Record a run in the AP log, with the outcome of its steps.
 
-    The AP log records analyses that ran, so a failed call, or a reply without
-    an AP, stores nothing. Returns the reply's AP once validated, even if
-    storing it failed, or None.
+    The caller gets the result, or the error, of the run even when it cannot
+    be recorded.
     """
-    if not response.is_success or not isinstance(reply, dict) or "ap" not in reply:
+    try:
+        store_AP_in_grafeo(with_outcome(ap, steps, error))
+    except Exception as e:
+        logger.warning("AP storage failed", service=service_name, error=str(e))
+
+
+def _failed_run(
+    service_name: str,
+    ap: APRequest,
+    steps: dict[str, str],
+    error: ApiError,
+    *,
+    step_error: ApiError | None = None,
+    response: Any = None,
+) -> ApiError:
+    """Record a failed run, and return its error with every step's outcome.
+
+    `step_error` is the error of the step that failed, where it is not the
+    response's own. `response` is what the steps that succeeded answered.
+    """
+    failure = (step_error or error).error_object()
+    _store_run(service_name, ap, steps, failure)
+    error.context = {
+        **(error.context or {}),
+        "execution": execution_report(ap, steps, failure, response),
+    }
+    return error
+
+
+def _failed_call(service: dict[str, str], ap: Any, error: ApiError) -> ApiError:
+    """Record a run that failed at the service it was sent to.
+
+    This service runs the SQL operators itself, once the called one has
+    answered, so they are skipped.
+    """
+    try:
+        ap = APRequest.model_validate(ap)
+    except ValidationError as e:
+        logger.warning("AP storage failed", service=service["name"], error=str(e))
+        return error
+    steps = {
+        str(node.id): SKIPPED if "SQL_Operator" in node.labels else FAILED
+        for node in ap.nodes
+        if is_operator(node.labels)
+    }
+    return _failed_run(service["name"], ap, steps, error)
+
+
+async def _call_service(
+    service: dict[str, str], payload: dict[str, Any], token: str
+) -> httpx.Response:
+    """Send an AP to the service that runs it, and return its successful reply."""
+    try:
+        async with httpx.AsyncClient(
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.post(
+                service["url"], headers=_service_headers(token), json=payload
+            )
+    except httpx.RequestError as e:
+        raise _failed_call(
+            service, payload["ap"], _unreachable_error(e, service["name"])
+        )
+
+    if not response.is_success:
+        error = _upstream_http_error(response, service["name"], service["source"])
+        raise _failed_call(service, payload["ap"], error)
+    return response
+
+
+def _store_reply_ap(service_name: str, reply: Any) -> APRequest | None:
+    """Store the AP of a called service's successful reply in the AP log.
+
+    A reply without an AP stores nothing. Returns the reply's AP once
+    validated, even if storing it failed, or None.
+    """
+    if not isinstance(reply, dict) or "ap" not in reply:
         return None
     try:
         ap = APRequest.model_validate(reply["ap"])
     except ValidationError as e:
         logger.warning("AP storage failed", service=service_name, error=str(e))
         return None
-    try:
-        store_AP_in_grafeo(ap)
-    except Exception as e:
-        logger.warning("AP storage failed", service=service_name, error=str(e))
+    _store_run(
+        service_name,
+        ap,
+        {str(n.id): SUCCEEDED for n in ap.nodes if is_operator(n.labels)},
+    )
     return ap
 
 
@@ -1857,20 +1948,7 @@ async def execute_and_store(
         )
     ap_obj = _valid_ap(payload_data["ap"])
     payload_data["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
-    try:
-        async with httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-        ) as client:
-            response = await client.post(
-                service["url"],
-                headers=_service_headers(token),
-                json=payload_data,
-            )
-    except httpx.RequestError as e:
-        raise _unreachable_error(e, service["name"])
-
-    if not response.is_success:
-        raise _upstream_http_error(response, service["name"], service["source"])
+    response = await _call_service(service, payload_data, token)
 
     try:
         response_payload = response.json()
@@ -1879,7 +1957,7 @@ async def execute_and_store(
             "status_code": response.status_code,
             "content": response.text,
         }
-    ap_obj = _store_reply_ap(service["name"], response, response_payload)
+    ap_obj = _store_reply_ap(service["name"], response_payload)
     if ap_obj is not None:
         response_payload["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
 
@@ -1941,20 +2019,7 @@ async def execute_and_store_query_disambiguation(
     ap_obj = _valid_ap(payload_data["ap"])
 
     payload_data["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
-    try:
-        async with httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-        ) as client:
-            response = await client.post(
-                service["url"],
-                headers=_service_headers(token),
-                json=payload_data,
-            )
-    except httpx.RequestError as e:
-        raise _unreachable_error(e, service["name"])
-
-    if not response.is_success:
-        raise _upstream_http_error(response, service["name"], service["source"])
+    response = await _call_service(service, payload_data, token)
 
     try:
         response_payload = response.json()
@@ -1963,7 +2028,7 @@ async def execute_and_store_query_disambiguation(
             "status_code": response.status_code,
             "content": response.text,
         }
-    ap_obj = _store_reply_ap(service["name"], response, response_payload)
+    ap_obj = _store_reply_ap(service["name"], response_payload)
     if ap_obj is not None:
         response_payload["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
 
@@ -2024,20 +2089,7 @@ async def execute_and_store_dataset_recommendations(
             "Request must include either a JSON file upload or JSON body with 'ap' field",
         )
 
-    try:
-        async with httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-        ) as client:
-            response = await client.post(
-                service["url"],
-                headers=_service_headers(token),
-                json=payload_data,
-            )
-    except httpx.RequestError as e:
-        raise _unreachable_error(e, service["name"])
-
-    if not response.is_success:
-        raise _upstream_http_error(response, service["name"], service["source"])
+    response = await _call_service(service, payload_data, token)
 
     try:
         response_payload = response.json()
@@ -2046,7 +2098,7 @@ async def execute_and_store_dataset_recommendations(
             "status_code": response.status_code,
             "content": response.text,
         }
-    _store_reply_ap(service["name"], response, response_payload)
+    _store_reply_ap(service["name"], response_payload)
 
     return APResponseSuccessEnvelope(
         code=response.status_code,
@@ -2461,7 +2513,7 @@ async def extract_query_from_AP(ap_payload, token) -> Dict[str, Any]:
             request = APRequest(**ap_data)
         G = json_to_graph(request)
     except (TypeError, ValueError):
-        raise _QueryRefused("The Analytical Pattern could not be parsed.") from None
+        raise _NothingToRun("The Analytical Pattern could not be parsed.") from None
 
     (
         AP_nodes,
@@ -2490,11 +2542,11 @@ async def extract_query_from_AP(ap_payload, token) -> Dict[str, Any]:
 
     ## Get the query
     if not operator_nodes:
-        raise _QueryRefused("The Analytical Pattern must include a SQL operator.")
+        raise _NothingToRun("The Analytical Pattern must include a SQL operator.")
     query_builder = {}
     query = G.nodes[operator_nodes[0]].get("properties", {}).get("query")
     if not isinstance(query, str) or not query.strip():
-        raise _QueryRefused("The SQL operator must include a non-empty query.")
+        raise _NothingToRun("The SQL operator must include a non-empty query.")
     query_builder["query"] = query
 
     ## Get the software
@@ -2608,24 +2660,46 @@ async def polyglot_query(
     token_payload: dict[str, Any] = Depends(security.require_app_scope),
 ):
     """Execute a SQL query on a dataset based on an Analytical Pattern"""
+    # The run adds its output to the AP it is given, even when it then fails.
+    requested_ap = wrapped.ap.model_copy(deep=True)
+    sql_operator_id = _first_sql_operator(requested_ap)
     try:
         executed_ap, upload_path = await execute_query(wrapped, token=token)
-        try:
-            store_AP_in_grafeo(executed_ap)
-        except Exception as e:
-            logger.warning("AP storage failed", error=str(e))
-        return APSuccessEnvelope(
-            code=status.HTTP_200_OK,
-            message=f"Query executed successfully, results stored at {upload_path}",
-            ap=executed_ap.model_dump(by_alias=True, exclude_defaults=True),
+    except _NothingToRun as e:
+        raise _query_error(e)
+    except Exception as e:
+        raise _failed_run(
+            QUERY_SERVICE, requested_ap, {sql_operator_id: FAILED}, _query_error(e)
         )
+    _store_run(QUERY_SERVICE, executed_ap, {sql_operator_id: SUCCEEDED})
+    return APSuccessEnvelope(
+        code=status.HTTP_200_OK,
+        message=f"Query executed successfully, results stored at {upload_path}",
+        ap=executed_ap.model_dump(by_alias=True, exclude_defaults=True),
+    )
 
-    except HTTPException:
-        raise
-    except _QueryRefused as e:
-        raise ApiError(ErrorCode.QUERY_REFUSED, str(e))
-    except Exception:
-        raise ApiError(ErrorCode.INTERNAL_ERROR, "Failed to execute query")
+
+# How the logs name the step this service runs itself.
+QUERY_SERVICE = "Polyglot query"
+
+
+def _first_sql_operator(ap: APRequest) -> str | None:
+    """The ID of the SQL operator whose query runs: the first, or None."""
+    return next((str(n.id) for n in ap.nodes if "SQL_Operator" in n.labels), None)
+
+
+def _query_error(exc: Exception) -> ApiError:
+    """The error of a query that did not run to its end.
+
+    What the query's own errors say tells the caller what to change. Any
+    other, such as a failed PostgreSQL connection, can name internal hosts or
+    accounts, so it stays in the log.
+    """
+    if isinstance(exc, ApiError):
+        return exc
+    if isinstance(exc, _QueryRefused):
+        return ApiError(ErrorCode.QUERY_REFUSED, str(exc))
+    return ApiError(ErrorCode.INTERNAL_ERROR, "Failed to execute query")
 
 
 # Queries run one at a time, as they did when they ran on the event loop:
@@ -2664,7 +2738,7 @@ async def execute_query(wrapped: WrappedAPRequest, token: str):
                 "Unsupported query type. Expected 'postgres' or 'mixed'."
             )
     else:
-        raise _QueryRefused(
+        raise _NothingToRun(
             "Unsupported query software. Only DuckDB-based operators are supported."
         )
 
@@ -2784,69 +2858,70 @@ async def execute_and_store_idd(
     else:
         payload_data = {"ap": normalized_ap}
 
-    try:
-        async with httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
-        ) as client:
-            response = await client.post(
-                service["url"],
-                headers=_service_headers(token),
-                json=payload_data,
-            )
-    except httpx.RequestError as e:
-        raise _unreachable_error(e, service["name"])
-
-    if not response.is_success:
-        raise _upstream_http_error(response, service["name"], service["source"])
+    response = await _call_service(service, payload_data, token)
 
     try:
         response_payload = response.json()
-    except ValueError:
-        response_payload = {
-            "status_code": response.status_code,
-            "content": response.text,
-        }
+        discovered_ap = APRequest.model_validate(response_payload["ap"])
+        sql_operator_id = _first_sql_operator(discovered_ap)
+    except (KeyError, TypeError, ValueError):
+        sql_operator_id = None
+    if sql_operator_id is None:
+        logger.error(
+            f"No query in the reply of {service['name']}", response_text=response.text
+        )
+        raise _failed_call(
+            service,
+            payload_data["ap"],
+            ApiError(
+                ErrorCode.UPSTREAM_FAILED,
+                f"{service['name']} returned no query to run.",
+                context={
+                    "source": service["name"],
+                    "statusCode": response.status_code,
+                },
+            ),
+        )
+
+    discovery = {
+        "ap": response_payload["ap"],
+        "metadata": response_payload.get("metadata", {}),
+    }
+    # The called service ran every other operator; only one query runs here.
+    steps = {
+        str(node.id): SUCCEEDED
+        for node in discovered_ap.nodes
+        if is_operator(node.labels) and "SQL_Operator" not in node.labels
+    }
 
     ## Query execution
     try:
         executed_ap, upload_path = await execute_query(
-            WrappedAPRequest(
-                ap=APRequest.model_validate(response_payload.get("ap", {}))
-            ),
+            # A copy: the run adds its output to it, even when it then fails.
+            WrappedAPRequest(ap=discovered_ap.model_copy(deep=True)),
             token=token,
         )
     except Exception as e:
-        # As in polyglot_query: the query's own errors tell the caller what
-        # to fix; any other error, such as a failed PostgreSQL connection,
-        # can name internal hosts or accounts, so it stays in the log.
         logger.error("query execution failed after in-dataset discovery", exc_info=True)
-        if isinstance(e, _QueryRefused):
-            query_error = str(e)
-        elif isinstance(e, HTTPException) and 400 <= e.status_code < 500:
-            query_error = str(e.detail)
-        else:
-            query_error = "Failed to execute query"
-        # As /polyglot/query does, store no AP: an AP has no field that records
-        # a failure, so a stored one would read as a query that ran. The error
-        # log entry above records the attempt under the correlation ID.
-        # TODO: once the AP format has a status for the task or the pattern,
-        # agreed with the other DataGEMS partners, store the AP marked failed.
-        # Build a partial success envelope
-        return APResponseSuccessEnvelope(
-            code=status.HTTP_207_MULTI_STATUS,  # or 200 if you prefer
-            message=f"In-Dataset executed successfully, but query execution failed: {query_error}",
-            content={
-                "ap": response_payload.get("ap", {}),
-                "metadata": response_payload.get("metadata", {}),
-                "query_error": query_error,
-            },
+        query_error = _query_error(e)
+        # The query's error goes in `causes` although no other service sent it:
+        # a user interface looks there for the message that says what is wrong.
+        cause = query_error.error_object()
+        received = cause.pop("causes", [])
+        raise _failed_run(
+            service["name"],
+            discovered_ap,
+            {**steps, sql_operator_id: FAILED},
+            ApiError(
+                ErrorCode.AP_EXECUTION_FAILED,
+                "The analysis could not be completed.",
+                causes=[cause, *received],
+            ),
+            step_error=query_error,
+            response=discovery,
         )
 
-    # As /polyglot/query does: the AP log records the query that ran.
-    try:
-        store_AP_in_grafeo(executed_ap)
-    except Exception as e:
-        logger.warning("AP storage failed", service=service["name"], error=str(e))
+    _store_run(service["name"], executed_ap, {**steps, sql_operator_id: SUCCEEDED})
     return APResponseSuccessEnvelope(
         code=status.HTTP_200_OK,
         message=f"In-Dataset and query executed successfully, results stored at {upload_path}",

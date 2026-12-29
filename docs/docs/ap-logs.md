@@ -18,6 +18,24 @@ cd tests
 - [2) Search an AP](#2-search-an-ap)
 - [3) Store an AP](#3-store-an-ap)
 - [4) Delete an AP](#4-delete-an-ap)
+
+## Outcome of a run
+
+The API stores an AP each time it runs one: a query, a discovery, a query disambiguation or a recommendation, whether it succeeds or fails.
+A request it refuses before running anything is not stored, and neither is an AP whose ID is already in the log.
+
+The stored AP says what became of the run, in the `properties` of its nodes:
+
+| Node | Property | Content |
+| - | - | - |
+| Task | `status` | `succeeded` or `failed` |
+| Operator | `status` | `succeeded`, `failed`, or `skipped` when an earlier operator failed |
+| Operator that failed | `error` | Its [error object](error-codes.md#runs-that-do-not-complete), with its `statusCode` and `causes`, as JSON text |
+
+The API sets these itself, in place of any the caller sent.
+An operator without a `status` was not part of the run.
+An AP whose Task has no `status` was stored before v0.6, when only runs that succeeded were stored, or with `POST /aplog/store`, which keeps the AP as sent.
+
 ## 1) Get an AP
 
 You can retrieve an AP that are stored in Grafeo by its id.
@@ -87,6 +105,7 @@ The API returns:
 You can retrieve Analytical Pattern (AP) logs stored in Grafeo.
 All parameters are optional.
 The endpoint supports **two retrieval modes** depending on the filters used.
+Both return failed runs too: read the Task's [`status`](#outcome-of-a-run) to tell them apart.
 
 ### Shallow AP Log (default)
 

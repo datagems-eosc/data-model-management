@@ -1,6 +1,7 @@
-"""The forwarding routes store an AP in Grafeo only after a successful call.
+"""After a successful call, the forwarding routes store the AP that ran.
 
 Issue #68, and item 5 of #75. Grafeo and the called services are stubbed.
+`test_ap_outcome.py` checks what is stored of the outcome, and after a failure.
 """
 
 import json
@@ -86,26 +87,6 @@ def _storage_failures(logs) -> list:
 
 
 @pytest.mark.parametrize("route", FORWARDED)
-@pytest.mark.parametrize("status_code, expected_status", [(403, 424), (500, 502)])
-@pytest.mark.parametrize("with_ap", [False, True])
-def test_a_failed_call_stores_no_ap(
-    client, monkeypatch, stored, route, status_code, expected_status, with_ap
-):
-    path, request, reply = FORWARDED[route]
-    body = {"error": "denied"}
-    if with_ap:
-        # A service that echoes the AP it was sent, along with its error.
-        body["ap"] = _load(request)["ap"]
-    _reply(monkeypatch, status_code, body)
-    with capture_logs() as logs:
-        response = client.post(path, json=_load(request), headers=TOKEN)
-
-    assert response.status_code == expected_status
-    assert stored == []
-    assert _storage_failures(logs) == []
-
-
-@pytest.mark.parametrize("route", FORWARDED)
 def test_a_successful_reply_stores_its_ap(client, monkeypatch, stored, route):
     path, request, reply = FORWARDED[route]
     _reply(monkeypatch, 200, _load(reply))
@@ -132,28 +113,6 @@ def test_an_invalid_ap_in_a_successful_reply_is_logged_and_kept(
     assert failure["log_level"] == "warning"
 
 
-@pytest.fixture
-def no_query(monkeypatch):
-    """In-dataset discovery runs the query it gets back; here it fails."""
-
-    async def fail(wrapped, token):
-        raise RuntimeError("no query in this test")
-
-    monkeypatch.setattr(dataset, "execute_query", fail)
-
-
-@pytest.mark.parametrize("status_code, expected_status", [(403, 424), (500, 502)])
-def test_in_dataset_discovery_stores_nothing_when_the_call_fails(
-    client, monkeypatch, stored, no_query, status_code, expected_status
-):
-    path, request, reply = TEXT2SQL
-    _reply(monkeypatch, status_code, {"error": "denied"})
-    response = client.post(path, json=_load(request), headers=TOKEN)
-
-    assert response.status_code == expected_status
-    assert stored == []
-
-
 @pytest.mark.parametrize(
     "route, source",
     [
@@ -162,7 +121,7 @@ def test_in_dataset_discovery_stores_nothing_when_the_call_fails(
     ],
 )
 @pytest.mark.parametrize("status_code", [302, 304])
-def test_in_dataset_discovery_rejects_a_final_redirect_before_storage_or_query(
+def test_in_dataset_discovery_rejects_a_final_redirect_before_its_query(
     client, monkeypatch, stored, route, source, status_code
 ):
     _, request, reply = TEXT2SQL
@@ -176,23 +135,11 @@ def test_in_dataset_discovery_rejects_a_final_redirect_before_storage_or_query(
 
     assert response.status_code == 502
     assert response.json()["code"] == "UPSTREAM_FAILED"
-    assert response.json()["details"] == {"source": source, "statusCode": status_code}
-    assert stored == []
+    details = response.json()["details"]
+    assert (details["source"], details["statusCode"]) == (source, status_code)
+    # The AP that was sent, not the one in a reply that is not an answer.
+    assert stored == [_ap_id(_load(request)["ap"])]
     execute_query.assert_not_awaited()
-
-
-def test_in_dataset_discovery_stores_nothing_when_its_query_fails(
-    client, monkeypatch, stored, no_query
-):
-    # As /polyglot/query does: an AP has no field that records a failure, so
-    # a stored AP would read as one that ran.
-    path, request, reply = TEXT2SQL
-    _reply(monkeypatch, 200, _load(reply))
-    response = client.post(path, json=_load(request), headers=TOKEN)
-
-    # The query step fails here, which the route reports as 207.
-    assert response.json()["code"] == 207
-    assert stored == []
 
 
 def test_in_dataset_discovery_stores_the_ap_its_query_ran(client, monkeypatch, stored):

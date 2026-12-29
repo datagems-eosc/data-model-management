@@ -37,6 +37,11 @@ def is_valid_uuid(value):
         return False
 
 
+def is_operator(labels: List[str]) -> bool:
+    """Whether a node with these labels is a step of an AP."""
+    return any(label == "Operator" or label.endswith("_Operator") for label in labels)
+
+
 def json_to_graph(query_data: APRequest) -> nx.DiGraph | nx.MultiDiGraph:
     graph_data = query_data.model_dump(by_alias=True)
 

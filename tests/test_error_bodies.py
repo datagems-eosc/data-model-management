@@ -24,8 +24,10 @@ TOKEN = {"Authorization": "Bearer token"}
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
     app.dependency_overrides[security.require_app_scope] = lambda: {}
+    # test_ap_outcome.py checks what the AP log records.
+    monkeypatch.setattr(dataset, "store_AP_in_grafeo", lambda ap: None)
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -327,6 +329,16 @@ def _forward(client, method, path):
     return client.request(method, f"/api/v1{path}", json=request_body, headers=TOKEN)
 
 
+def _body_without_execution(response, path):
+    """The body without the outcome of the AP's steps, which only the routes
+    that run an AP give, and which test_ap_outcome.py checks."""
+    body = response.json()
+    for field in ("context", "details"):
+        assert ("execution" in body[field]) is not path.startswith("/dataset-linking")
+        body[field].pop("execution", None)
+    return body
+
+
 def _details(name, path, upstream_status):
     details = {"source": name, "statusCode": upstream_status}
     if path == "/dataset-linking/list/d1":
@@ -369,7 +381,7 @@ def test_a_called_service_error_answers_by_whose_fault_it_is(
         response = _forward(client, method, path)
 
     assert response.status_code == api_status
-    body = response.json()
+    body = _body_without_execution(response, path)
     message = (
         f"{name} refused the request."
         if api_status == 424
@@ -571,7 +583,7 @@ def test_a_called_service_without_a_usable_answer_answers_by_what_went_wrong(
     details = {"source": name}
     if path == "/dataset-linking/list/d1":
         details["dataset_id"] = "d1"
-    assert response.json() == {
+    assert _body_without_execution(response, path) == {
         "code": {
             502: "UPSTREAM_FAILED",
             503: "UPSTREAM_UNREACHABLE",
@@ -631,15 +643,14 @@ def test_a_query_after_text2sql_shows_only_what_is_wrong_with_the_sql(
     failing_query(**errors)
     reply = json.loads((TEXT2SQL / "in-dataset-response.json").read_text())
     monkeypatch.setattr(httpx.AsyncClient, "post", _answer(200, json=reply))
-    monkeypatch.setattr(dataset, "store_AP_in_grafeo", lambda ap: None)
     response = client.post(
         "/api/v1/in-dataset-discovery/text2sql",
         json=json.loads((TEXT2SQL / "in-dataset-request.json").read_text()),
         headers=TOKEN,
     )
 
-    query_error = response.json()["content"]["query_error"]
-    assert response.json()["code"] == 207
-    assert query_error == reason
+    assert response.status_code == 424
+    assert response.json()["code"] == "AP_EXECUTION_FAILED"
+    assert [c["message"] for c in response.json()["causes"]] == [reason]
     assert PASSWORD not in response.text
     assert "db.internal" not in response.text

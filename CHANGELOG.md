@@ -17,6 +17,17 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ### Changed
 
+- In-dataset discovery answers `424` with the code `AP_EXECUTION_FAILED` when it writes a query that then fails, where it answered `200` with `code: 207` and the reason in `content.query_error`.
+  The reason is in `causes`, and the generated SQL in the response of the first step, in `context.execution.nodes`.
+  A discovery that answers without a query gives `502`.
+  "Status & Error Codes" in the documentation shows the body.
+  No environment variable changes.
+- The errors of a query, a discovery, a query disambiguation or a recommendation give the outcome of every step of the AP in `context.execution`: `succeeded`, `failed` or `skipped`, with the response or the error of each.
+  No environment variable changes.
+- The AP log records the runs that fail too, where it held only those that succeeded.
+  The AP's Task has a `status`, `succeeded` or `failed`, and so has each operator, with the `error` on the one that failed.
+  `GET /aplog/search` returns failed runs with the others: a client that wants only those that succeeded reads the Task's `status`, which an AP stored earlier does not have.
+  No environment variable changes.
 - Every error answers in the DataGEMS common error format, with `source`, `code`, `visibility`, `message` and `correlationId`, and `context` and `causes` when there are any.
   `code` is a stable name such as `DATASET_NOT_FOUND`, where it repeated the HTTP status as a number: a client that reads it as a number reads the status of the response instead.
   `error` and `details` stay, with the same content as `message` and `context`.
@@ -67,7 +78,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   with the argument, the FileObject's ID and its name, such as `The file of
   argument arg1, FileObject <id> (data.csv), does not exist.`, where it
   answered `500`. In-dataset discovery reports the same reason in
-  `content.query_error`. The file's path is only logged (#121).
+  `causes`. The file's path is only logged (#121).
 - `PUT /dataset/update` drops every node property sent as `null` before writing the update, where it answered `502` because the metadata store refuses `null`.
   A property sent as `null` keeps its stored value: there is no way to remove a property yet.
   An empty string (`""`) blanks a text property such as `citeAs`; a list or `status` cannot be blanked, nor most likely `datePublished`.
@@ -93,7 +104,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - `POST /aplog/store` answers `500` when the AP log cannot be reached or written, where it answered `400` with the failed database query.
   No environment variable changes.
 - An uploaded AP that does not match the schema answers `400` with the wrong fields in `context.errors` on `/cross-dataset-discovery/search`, `/query-disambiguation` and `/dataset-linking/register`, where it answered `500`.
-  `PUT /dataset/load` without `archivedAt` answers `400`, where it answered `500`.
+  `PUT /dataset/load` without `archivedAt` answers `400`, where it answered `500`, and so does in-dataset discovery for an AP without an `NLQ_Operator` or `Analytical_Pattern` node.
   No environment variable changes.
 
 ## [0.5.0] - 2026-12-16

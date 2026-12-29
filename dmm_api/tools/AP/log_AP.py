@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import requests
 import structlog
 
-from dmm_api.tools.AP.parse_AP import APRequest, json_to_graph
+from dmm_api.tools.AP.parse_AP import APRequest, is_operator, json_to_graph
 
 logger = structlog.get_logger(__name__)
 
@@ -65,12 +65,7 @@ def AP_to_Grafeo(AP_payload: APRequest) -> dict:
         (node for node in grafeo_json["nodes"] if "Task" in node["labels"]), None
     )
     operator_nodes = [
-        node
-        for node in grafeo_json["nodes"]
-        if any(
-            label == "Operator" or label.endswith("_Operator")
-            for label in node.get("labels", [])
-        )
+        node for node in grafeo_json["nodes"] if is_operator(node["labels"])
     ]
     if not ap_node:
         raise IncompleteAP("No AP node with id property found in the graph.")

@@ -16,7 +16,7 @@ The [OpenAPI Reference](openapi.md) gives the responses of each endpoint. This p
 | 410 | `POST /convert`, deprecated since v0.3.1 |
 | 413 | The request body or an uploaded file is larger than the service accepts |
 | 422 | The request does not match the endpoint's schema |
-| 424 | A service the API called refused the request: the item does not exist or is not accessible, or the input is invalid. `causes` says why |
+| 424 | A service the API called refused the request: the item does not exist or is not accessible, or the input is invalid. `causes` says why. Also when in-dataset discovery succeeds and [its query fails](#runs-that-do-not-complete) |
 | 500 | The service, or one of its data stores, failed |
 | 502 | A service the API called failed, or answered in a way the API cannot use |
 | 503 | A service the API called, or the keys that validate tokens, could not be reached |
@@ -60,7 +60,59 @@ The `/dataset/*` endpoints also call MoMa, and tell less apart: any error MoMa a
 `POST /polyglot/query` returns `400` with a reason when it refuses query input.
 Examples include invalid SQL syntax, unsupported SQL operators or operand types, multiple SQL statements in a mixed query, a disallowed CSV path, a CSV file that does not exist, an invalid database name, and a value that cannot be converted to the required type during a CSV query.
 Missing PostgreSQL configuration and connection failures return a generic `500`.
-When text2sql discovery succeeds and the SQL query fails, its partial-success body (`code: 207`) reports the reason in `content.query_error`.
+
+## Runs that do not complete
+
+The query, discovery, query disambiguation and recommendation endpoints run the steps of an Analytical Pattern (AP), its operators.
+When one fails, the error's `context.execution` gives the outcome of every step:
+
+| Field | Content |
+| - | - |
+| `apId` | The AP's ID, to [find it in the AP log](ap-logs.md#outcome-of-a-run) |
+| `executionId` | The correlation ID of the request that ran it |
+| `status` | `failed` |
+| `nodes` | Each step's `id`, `labels` and `status`: `succeeded`, `failed`, or `skipped` when an earlier one failed. A step that succeeded has its `response`, and one that failed its `error`: the error object, with its `statusCode` and `causes` |
+
+In-dataset discovery has two steps: the called service writes the SQL query, then the API runs it.
+When the first fails, the response is the one of the section above.
+When the second fails, it is a `424` with the code `AP_EXECUTION_FAILED`, whatever the reason:
+
+```json
+{
+    "source": "data-model-management",
+    "code": "AP_EXECUTION_FAILED",
+    "visibility": "user",
+    "message": "The analysis could not be completed.",
+    "context": {
+        "execution": {
+            "apId": "4ecb7e5b-eb82-4ae6-8354-5a2943702fcd",
+            "executionId": "5b1e0c9a-3f4d-4e2b-9a71-0c2d8e6f1a33",
+            "status": "failed",
+            "nodes": [
+                {
+                    "id": "69ce4693-e71e-4616-9320-037c90a88859",
+                    "labels": ["Query_Operator", "NLQ_Operator", "Operator"],
+                    "status": "succeeded",
+                    "response": {"ap": {...}, "metadata": {...}}
+                },
+                {
+                    "id": "29a79838-adae-43e4-8e20-8d08c523445d",
+                    "labels": ["Query_Operator", "SQL_Operator", "Operator"],
+                    "status": "failed",
+                    "error": {"statusCode": 400, "code": "QUERY_REFUSED", "message": "The SQL query has invalid syntax.", ...}
+                }
+            ]
+        }
+    },
+    "causes": [
+        {"statusCode": 400, "code": "QUERY_REFUSED", "message": "The SQL query has invalid syntax.", ...}
+    ],
+    ...
+}
+```
+
+The generated SQL is in the `ap` of the first step's `response`, as the `query` of its SQL operator.
+The query's error is also the first of `causes`, although the API ran the query itself, so that a user interface finds the message to show where it looks for it.
 
 ## Error body
 
@@ -85,7 +137,7 @@ Every unsuccessful response carries a JSON body in the DataGEMS common error for
 | `code` | What went wrong, as one of the [codes below](#error-codes). It is stable, so a client can act on it. The HTTP status is the response's own |
 | `visibility` | `user`: the message is written for end users. `system`: it is written for integrators and operators |
 | `message` | What went wrong. It carries no internal detail, which stays in the service's logs |
-| `context` | Details that help handle the error, when there are any, such as the dataset ID. When a service the API called failed: `source`, that service, and `statusCode`, the status it answered with, if it answered |
+| `context` | Details that help handle the error, when there are any, such as the dataset ID. When a service the API called failed: `source`, that service, and `statusCode`, the status it answered with, if it answered. When an AP's run failed: [`execution`](#runs-that-do-not-complete) |
 | `correlationId` | The request's correlation ID, also returned in the `x-tracking-correlation` header |
 | `causes` | The errors received from the services the API called, closest first, the last being the initial cause. First the called service's error, with its status in `statusCode`; then the errors it received, unchanged. A service that did not answer with an error in the common format appears with what is known: `statusCode`, `source`, `code` `UPSTREAM_ERROR` and a `system` message. Left out when nothing was received |
 | `error`, `details` | The same as `message` and `context`, under the names they had before v0.6 |
@@ -129,6 +181,7 @@ When you report a problem, give the correlation ID: it finds the request in the 
 | `VALIDATION_ERROR` | 422 | user | The request does not match the endpoint's schema | Correct the fields in `context.errors` |
 | `REQUEST_REFUSED` | 400 | system | The framework refused the request for a reason without a code of its own. The response's status can be another `4xx` | Check the request against the [OpenAPI Reference](openapi.md) |
 | `UPSTREAM_REFUSED` | 424 | system | A service the API called refused the request | Change what `causes` says is wrong |
+| `AP_EXECUTION_FAILED` | 424 | user | In-dataset discovery wrote a query, and running it failed | Read the last `user` entry of `causes`; `context.execution` has [every step's outcome](#runs-that-do-not-complete) |
 | `INTERNAL_ERROR` | 500 | system | The service, or one of its data stores, failed | Report it with the correlation ID |
 | `UPSTREAM_FAILED` | 502 | system | A service the API called failed, or gave an answer the API cannot use | Read `causes`; otherwise try again later |
 | `DATASET_NOT_CONVERTIBLE` | 502 | system | The dataset's stored metadata has no Dataset node, so it has no Croissant form | Read it without `format=croissant`, and report it |

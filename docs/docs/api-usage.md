@@ -1425,7 +1425,9 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/in-dataset-di
 ```
 Example payload file: [tests/in-dataset/request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/in-dataset/request.json) (command path when running from `tests`: `in-dataset/request.json`).
 
-This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, and store the AP log. The API returns:
+This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, runs the SQL query it answers with, and store the AP log.
+When the discovery succeeds and its query fails, the API returns a `424` that [still gives the generated SQL](error-codes.md#runs-that-do-not-complete).
+When both succeed, it returns:
 ```json
 {
     "code": 200,
@@ -1510,7 +1512,9 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/in-dataset-di
 ```
 Example payload file: [tests/in-dataset/request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/in-dataset/request.json) (command path when running from `tests`: `in-dataset/request.json`).
 
-This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, and store the AP log. The API returns:
+This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, runs the SQL query it answers with, and store the AP log.
+When the discovery succeeds and its query fails, the API returns a `424` that [still gives the generated SQL](error-codes.md#runs-that-do-not-complete).
+When both succeed, it returns:
 ```json
 {
     "code": 200,
