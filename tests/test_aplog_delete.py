@@ -132,9 +132,7 @@ class Grafeo:
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setitem(
-        app.dependency_overrides, security.require_app_scope, lambda: {}
-    )
+    monkeypatch.setitem(app.dependency_overrides, security.require_uploader, lambda: {})
     return TestClient(app)
 
 

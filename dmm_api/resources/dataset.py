@@ -3246,7 +3246,7 @@ async def ap_storage(
     body: str | None = Form(None),
     file: UploadFile | None = File(None),
     token: str = Depends(security.oauth2_scheme),
-    token_payload: dict[str, Any] = Depends(security.require_app_scope),
+    token_payload: dict[str, Any] = Depends(security.require_uploader),
 ):
     parsed_request: Optional[WrappedAPRequest] = None
 
@@ -3795,7 +3795,7 @@ def _aplog_own_nodes(tx_id: str, ap_id: str) -> list[int]:
 async def delete_aplog(
     ap_id: str,
     token: str = Depends(security.oauth2_scheme),
-    token_payload: dict[str, Any] = Depends(security.require_app_scope),
+    token_payload: dict[str, Any] = Depends(security.require_uploader),
 ):
     tx_id = None
     try:

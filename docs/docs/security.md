@@ -21,7 +21,10 @@ A missing or invalid token gets `401`, a token without the audience `403`. When 
 
 ## Authorization
 
-The service does not check roles or dataset grants: a caller with an accepted token can use every endpoint.
+`POST /api/v1/aplog/store` and `DELETE /api/v1/aplog/delete/{ap_id}` need one of the realm roles `dg_dataset-uploader`, `dg_system` and `dg_admin`, read from the token's `realm_access.roles`.
+A token with none of them gets `403`.
+
+A caller with an accepted token can use every other endpoint: the service checks no other role, and no dataset grants.
 
 ## Calls to other services
 

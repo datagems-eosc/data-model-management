@@ -174,6 +174,32 @@ async def require_app_scope(
     return token_payload
 
 
+def require_roles(*roles: str):
+    """A dependency that lets a caller through with any of these realm roles.
+
+    Keycloak lists them in the token's `realm_access.roles`; a token without
+    that claim has none. Returns the decoded claims, otherwise raises 403.
+    """
+
+    async def check(
+        token_payload: dict[str, Any] = Depends(require_app_scope),
+    ) -> dict[str, Any]:
+        held = (token_payload.get("realm_access") or {}).get("roles") or []
+        if not set(roles) & set(held):
+            logger.warning("Caller lacks a required role", required=roles, held=held)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"This operation needs one of the roles: {', '.join(roles)}",
+            )
+        return token_payload
+
+    return check
+
+
+# Who may add or remove data: the roles that may upload a dataset.
+require_uploader = require_roles("dg_dataset-uploader", "dg_system", "dg_admin")
+
+
 @router.post("/authtest")
 async def authtest(
     payload: AuthTestRequest,

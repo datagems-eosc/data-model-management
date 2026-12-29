@@ -17,6 +17,10 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ### Changed
 
+- `POST /aplog/store` and `DELETE /aplog/delete/{ap_id}` need one of the realm roles `dg_dataset-uploader`, `dg_system` and `dg_admin` in the token's `realm_access.roles`, and answer `403` without.
+  Until now any token with this service in its audience was enough.
+  The AP logs the service stores itself, after a query or a discovery call, need no role.
+  No environment variable changes.
 - `GET /dataset/search` refuses with `422` a `status` other than `ready`, `loaded` or `staged`, and a `direction` other than `1` or `-1`.
   Until now it passed any `status` on to MoMa and took `direction=0` as ascending.
   A client sending `direction=0` sends `1` instead, and one sending another `status` leaves it out.

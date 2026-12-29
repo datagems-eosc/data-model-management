@@ -9,7 +9,7 @@ The [OpenAPI Reference](openapi.md) gives the responses of each endpoint. This p
 | 200 | The request succeeded |
 | 400 | The request is invalid, for example a malformed Analytical Pattern or a missing field |
 | 401 | The token is missing or invalid |
-| 403 | The token's audience does not include this service |
+| 403 | The token's audience does not include this service, or the token lacks a [role the endpoint needs](security.md#authorization) |
 | 404 | The dataset, query result or AP log does not exist, or no endpoint matches the path |
 | 409 | The dataset already exists, or its files have already been moved |
 | 410 | `POST /convert`, deprecated since v0.3.1 |

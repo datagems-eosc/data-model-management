@@ -256,6 +256,8 @@ The API returns:
 
 This endpoint is only used for tests. The AP logs should be stored after they are executed. The endpoint allows to store an AP in the database Grafeo.
 
+It needs one of [these roles](security.md#authorization).
+
 ```bash
 curl -X 'POST' \
   'https://datagems-dev.scayle.es/dmm/api/v1/aplog/store' \
@@ -290,6 +292,7 @@ A task, operator or result that another AP uses is kept.
 Everything else the AP refers to is kept: users, datasets, files (its output files included) and database connections.
 Either all of it is deleted or nothing is.
 An unknown AP returns `404`.
+The endpoint needs one of [these roles](security.md#authorization).
 
 ```bash
 curl -X 'DELETE' \
