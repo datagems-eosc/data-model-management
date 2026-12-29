@@ -276,14 +276,7 @@ When the AP is successfully loaded in Grafeo, the API returns :
 }
 ```
 
-When the AP already exist in Grafeo, the API returns :
-```json
-{
-    {
-    "detail": "AP with id fe00ff20-07fe-4cb9-ac99-16a161d95280 already exists in Grafeo."
-}
-}
-```
+When the AP, its task or one of its operators is already stored, the API returns `400` with the code [`AP_ALREADY_STORED`](error-codes.md#error-codes).
 
 ## 4) Delete an AP
 

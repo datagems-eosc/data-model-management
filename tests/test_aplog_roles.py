@@ -1,10 +1,10 @@
 """Storing or deleting an AP log takes a role that may upload a dataset."""
 
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import dmm_api.resources.security as security
+from dmm_api.errors import ApiError, ErrorCode
 from dmm_api.main import app
 from dmm_api.resources import dataset
 
@@ -70,7 +70,7 @@ def test_any_other_token_is_refused_before_anything_is_done(call, action, claims
 @pytest.mark.parametrize("action", ["store", "delete"])
 def test_a_role_does_not_replace_the_audience(call, monkeypatch, action):
     def wrong_audience():
-        raise HTTPException(status_code=403, detail="Token missing required audience")
+        raise ApiError(ErrorCode.TOKEN_AUDIENCE_MISSING, "wrong audience")
 
     call(action, {})
     app.dependency_overrides[security.require_app_scope] = wrong_audience
@@ -82,4 +82,4 @@ def test_a_role_does_not_replace_the_audience(call, monkeypatch, action):
     )
 
     assert response.status_code == 403
-    assert response.json()["error"] == "Token missing required audience"
+    assert response.json()["code"] == "TOKEN_AUDIENCE_MISSING"

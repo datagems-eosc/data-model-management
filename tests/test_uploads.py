@@ -56,9 +56,13 @@ def test_a_declared_length_over_the_limit_gets_the_413_body(small_limit, client)
         files={"file": ("big.json", b"x" * 11)},
     )
     assert response.status_code == 413
+    message = f"Request too large: the limit is {uploads.MAX_UPLOAD_MB} MB."
     assert response.json() == {
-        "code": 413,
-        "error": f"Request too large: the limit is {uploads.MAX_UPLOAD_MB} MB.",
+        "source": "data-model-management",
+        "code": "PAYLOAD_TOO_LARGE",
+        "visibility": "user",
+        "message": message,
+        "error": message,
         "correlationId": response.headers["x-tracking-correlation"],
     }
 
@@ -106,8 +110,12 @@ def test_a_body_without_a_length_is_stopped_past_the_limit(small_limit, client):
 
     response = client.post("/test-uploads/size", content=pieces())
     assert response.status_code == 413
+    message = f"Request too large: the limit is {uploads.MAX_UPLOAD_MB} MB."
     assert response.json() == {
-        "code": 413,
-        "error": f"Request too large: the limit is {uploads.MAX_UPLOAD_MB} MB.",
+        "source": "data-model-management",
+        "code": "PAYLOAD_TOO_LARGE",
+        "visibility": "user",
+        "message": message,
+        "error": message,
         "correlationId": response.headers["x-tracking-correlation"],
     }

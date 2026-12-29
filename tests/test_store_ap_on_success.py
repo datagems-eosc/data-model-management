@@ -174,7 +174,8 @@ def test_in_dataset_discovery_rejects_a_final_redirect_before_storage_or_query(
         f"/api/v1/in-dataset-discovery/{route}", json=_load(request), headers=TOKEN
     )
 
-    assert response.status_code == response.json()["code"] == 502
+    assert response.status_code == 502
+    assert response.json()["code"] == "UPSTREAM_FAILED"
     assert response.json()["details"] == {"source": source, "statusCode": status_code}
     assert stored == []
     execute_query.assert_not_awaited()

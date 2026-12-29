@@ -8,12 +8,7 @@ to S3.
 
 ## Finding a request
 
-Every response carries an `x-tracking-correlation` header, and every error
-body a `correlationId`:
-
-```json
-{"code": 424, "error": "Authentication service returned an error.", "correlationId": "5b1e0c9a-3f4d-4e2b-9a71-0c2d8e6f1a33"}
-```
+Every response carries an `x-tracking-correlation` header, and every [error body](error-codes.md#error-body) the same ID as `correlationId`.
 
 To look into a failed call, ask whoever made it for that ID and the
 approximate time. Days not archived yet are in `LOGS_DIR`, on the disk claim;
@@ -34,9 +29,6 @@ The ID is taken from the request's `x-tracking-correlation` header when it is
 UUID4. A caller that sends its own ID can therefore find its requests in these
 logs under the same ID. The API passes the ID on, in the same header, to the
 other DataGEMS services it calls, so their logs carry it too.
-
-FastAPI's own validation errors (422) keep their `{"detail": [...]}` body; the
-ID is in their header only. So is it for paths that match no route (404).
 
 ## Entries
 
@@ -81,7 +73,7 @@ Every request ends with one entry whose `msg` is `request finished`, with
 A successful call of `GET /api/v1/health` or `GET /api/v1/health/ready` leaves no summary entry: the deployment's probes call them every few seconds. A failed one is logged like any other request.
 
 An unhandled exception is logged first, at `error` with its traceback, and
-answered with `{"code": 500, "error": "Internal server error", "correlationId": "..."}`.
+answered with a `500` whose `code` is `INTERNAL_ERROR`.
 
 Inside a request, `info` marks a step that completed, `warning` something that
 went wrong while the request still succeeded (for example, storing the

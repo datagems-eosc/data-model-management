@@ -19,6 +19,14 @@ GRAFEO_HEADERS = {
 }
 
 
+class IncompleteAP(ValueError):
+    """An AP without the node that the AP log finds it by, or without a task."""
+
+
+class APAlreadyStored(ValueError):
+    """An AP with a node, itself included, that the AP log already holds."""
+
+
 ## The generated Grafeo queries will first check if the node id already exists, and if so, it will update the properties of the existing node instead of creating a new one.
 # This is achieved using the MERGE clause in the generated Cypher queries, which ensures that nodes with the same id are not duplicated but rather updated with new properties if they already exist.
 def AP_to_Grafeo(AP_payload: APRequest) -> dict:
@@ -65,9 +73,9 @@ def AP_to_Grafeo(AP_payload: APRequest) -> dict:
         )
     ]
     if not ap_node:
-        raise ValueError("No AP node with id property found in the graph.")
+        raise IncompleteAP("No AP node with id property found in the graph.")
     if not task_node:
-        raise ValueError("No Task node with id property found in the graph.")
+        raise IncompleteAP("No Task node with id property found in the graph.")
 
     check_queries = {}
     check_queries["Analytical_Pattern"] = {
@@ -271,7 +279,7 @@ def store_AP_in_grafeo(ap: APRequest):
                 ) from e
             rows = response.get("rows", [])
             if rows:
-                raise ValueError(
+                raise APAlreadyStored(
                     f"AP already exist: Node {node} with uuid {content['id']} already exists in Grafeo. Rolling back transaction."
                 )
         for idx, query in enumerate(grafeo_queries, start=1):

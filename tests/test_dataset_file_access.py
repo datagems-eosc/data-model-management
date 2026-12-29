@@ -604,7 +604,8 @@ def test_a_refused_mixed_query_answers_400_with_its_reason(
 ):
     response = polyglot_query(client, monkeypatch, query, content_url)
 
-    assert response.status_code == response.json()["code"] == 400
+    assert response.status_code == 400
+    assert response.json()["code"] == "QUERY_REFUSED"
     assert response.json()["error"] == reason
 
 
@@ -657,7 +658,8 @@ def test_a_csv_type_mismatch_reports_a_safe_reason(
         named_select,
     )
 
-    assert response.status_code == response.json()["code"] == 400
+    assert response.status_code == 400
+    assert response.json()["code"] == "QUERY_REFUSED"
     assert response.json()["error"] == (
         "A value in the query or CSV data cannot be converted to the required type."
     )

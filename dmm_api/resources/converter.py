@@ -7,8 +7,9 @@ its route stays so that an old client learns why it no longer converts.
 
 import json
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 
+from dmm_api.errors import ApiError, ErrorCode
 from dmm_api.tools.PG2Croissant.parser import parse_profile
 from dmm_api.tools.PG2Croissant.mapper import map_to_croissant
 
@@ -35,10 +36,8 @@ def to_jsonld(croissant_dict: dict) -> str:
 )
 async def convert():
     """Deprecated since v0.3.1. Answers 410 to any request, with or without a token."""
-    raise HTTPException(
-        status_code=status.HTTP_410_GONE,
-        detail=(
-            "POST /convert is deprecated since v0.3.1 and no longer converts. "
-            "Use GET /api/v1/dataset/get/{dataset_id}?format=croissant."
-        ),
+    raise ApiError(
+        ErrorCode.ENDPOINT_GONE,
+        "POST /convert is deprecated since v0.3.1 and no longer converts. "
+        "Use GET /api/v1/dataset/get/{dataset_id}?format=croissant.",
     )

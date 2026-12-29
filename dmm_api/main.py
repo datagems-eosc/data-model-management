@@ -3,19 +3,28 @@ import os
 import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
-from fastapi.exceptions import HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 import httpx
+from starlette.exceptions import HTTPException
 import structlog
 import uvicorn
 
 from dmm_api.config import APP_VERSION, require_configuration
+from dmm_api.errors import (
+    ERROR_RESPONSES,
+    ApiError,
+    ErrorCode,
+    error_body,
+    field_errors,
+    framework_error_body,
+)
 from dmm_api.logging_config import (
     CORRELATION_HEADER,
     close_log_files,
     configure_logging,
     correlation_id_from_header,
-    get_correlation_id,
     request_context,
 )
 from dmm_api.uploads import BodyLimitMiddleware
@@ -56,6 +65,7 @@ app = FastAPI(
     redoc_url="/api/v1/redoc",
     root_path=os.getenv("ROOT_PATH", ""),
     lifespan=lifespan,
+    responses=ERROR_RESPONSES,
 )
 
 
@@ -81,11 +91,7 @@ async def log_request(request: Request, call_next):
             logger.exception("unhandled exception")
             response = JSONResponse(
                 status_code=500,
-                content={
-                    "code": 500,
-                    "error": "Internal server error",
-                    "correlationId": correlation_id,
-                },
+                content=error_body(ErrorCode.INTERNAL_ERROR, "Internal server error"),
             )
         status_code = response.status_code
         # 424 means a downstream service failed, not the caller.
@@ -111,7 +117,7 @@ async def log_request(request: Request, call_next):
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
-    """Return the detail payload directly, without FastAPI's {"detail": ...} wrapper."""
+    """Answer an HTTP error, the framework's own included, in the common format."""
     # Error bodies carry no exception text, so that nothing internal reaches the
     # caller. A server error raised while handling an exception logs it here,
     # with its traceback, under the request's correlation ID.
@@ -121,17 +127,29 @@ async def http_exception_handler(request: Request, exc: HTTPException):
             status_code=exc.status_code,
             exc_info=exc.__context__,
         )
-    detail = exc.detail
-    if isinstance(detail, dict):
-        body = {**detail}
-        body.setdefault("correlationId", get_correlation_id())
-    else:
-        body = {
-            "code": exc.status_code,
-            "error": str(detail),
-            "correlationId": get_correlation_id(),
-        }
-    return JSONResponse(status_code=exc.status_code, content=body)
+    body = (
+        exc.body()
+        if isinstance(exc, ApiError)
+        else framework_error_body(exc.status_code)
+    )
+    # The framework's headers say what to do next, such as `Allow` on a 405.
+    return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    """Answer a request that does not match the endpoint's schema."""
+    errors = exc.errors()
+    # A location starts with where the value was sent, such as `query`.
+    fields = [{**e, "loc": e["loc"][1:] or e["loc"]} for e in errors]
+    body = error_body(
+        ErrorCode.VALIDATION_ERROR,
+        "The request is not valid.",
+        context={"errors": field_errors(fields)},
+    )
+    # FastAPI's own list, which clients read before the common format.
+    body["detail"] = jsonable_encoder(errors)
+    return JSONResponse(status_code=ErrorCode.VALIDATION_ERROR.status, content=body)
 
 
 # Root
@@ -182,13 +200,16 @@ async def health_ready():
     readiness for it would take the pod out of the Service for no gain.
     """
     grafeo = await _grafeo_check()
-    ready = grafeo == "ok"
+    content = {"version": APP_VERSION, "checks": {"grafeo": grafeo}}
+    if grafeo == "ok":
+        return {"status": "ok", **content}
+    code = ErrorCode.SERVICE_NOT_READY
     return JSONResponse(
-        status_code=200 if ready else 503,
+        status_code=code.status,
         content={
-            "status": "ok" if ready else "unavailable",
-            "version": APP_VERSION,
-            "checks": {"grafeo": grafeo},
+            "status": "unavailable",
+            **content,
+            **error_body(code, "The service cannot serve data."),
         },
     )
 

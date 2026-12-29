@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 import shutil
 from dmm_api.config import CDD_URL, IDD_URL, MOMA_URL, QD_URL, REC_SYS_URL
+from dmm_api.errors import ApiError, ErrorCode, field_errors
 from dmm_api.logging_config import CORRELATION_HEADER, get_correlation_id
 from dmm_api.resources.converter import convertProfile
 from dmm_api.tools.PG2Croissant.mapper import NoDatasetNodeError
@@ -26,6 +27,8 @@ from sqlglot import expressions as exp
 
 from dmm_api.tools.AP.log_AP import (
     GRAFEO_HEADERS,
+    APAlreadyStored,
+    IncompleteAP,
     Grafeo_to_AP,
     Grafeo_to_AP_node,
     store_AP_in_grafeo,
@@ -146,22 +149,6 @@ class APlogSuccessEnvelope(BaseModel):
     total: Optional[int] = None
 
 
-SERVICE_SOURCE = "data-model-management"
-
-
-class ErrorEnvelope(BaseModel):
-    code: int
-    error: str
-    details: Optional[Dict[str, Any]] = None
-    # The platform's common error format (datagems-eosc/dg-feature-tracking#9),
-    # so far on the errors of called services only. `code` keeps the HTTP
-    # status that clients already read.
-    source: str | None = None
-    visibility: str | None = None
-    message: str | None = None
-    causes: list[dict[str, Any]] | None = None
-
-
 # A called service that answers one of these refused the request: the
 # caller's fault, so a 4xx. Any other error status means it broke or could
 # not be used (its 401 is for a token this service already accepted): a 5xx.
@@ -231,7 +218,7 @@ def _upstream_http_error(
     *,
     dataset_id: str | None = None,
     item_route: bool = False,
-) -> HTTPException:
+) -> ApiError:
     """Map a called service's error answer to this API's status and body.
 
     `item_route`: the request names an item the service stores, so a 404
@@ -249,10 +236,10 @@ def _upstream_http_error(
         and error["code"] != "ROUTE_NOT_FOUND"
     )
     if refused:
-        api_status = status.HTTP_424_FAILED_DEPENDENCY
+        code = ErrorCode.UPSTREAM_REFUSED
         message = f"{service_name} refused the request."
     else:
-        api_status = status.HTTP_502_BAD_GATEWAY
+        code = ErrorCode.UPSTREAM_FAILED
         message = f"{service_name} failed to answer the request."
 
     context = {"dataset_id": dataset_id} if dataset_id is not None else {}
@@ -262,17 +249,11 @@ def _upstream_http_error(
         response_text=response.text,
         **context,
     )
-    return HTTPException(
-        status_code=api_status,
-        detail=ErrorEnvelope(
-            code=api_status,
-            error=message,
-            details={"source": service_name, "statusCode": upstream_status, **context},
-            source=SERVICE_SOURCE,
-            visibility="system",
-            message=message,
-            causes=_causes(response, error, source),
-        ).model_dump(exclude_none=True),
+    return ApiError(
+        code,
+        message,
+        context={"source": service_name, "statusCode": upstream_status, **context},
+        causes=_causes(response, error, source),
     )
 
 
@@ -290,7 +271,7 @@ def _unreachable_error(
     service_name: str,
     *,
     dataset_id: str | None = None,
-) -> HTTPException:
+) -> ApiError:
     """Map a call that got no usable answer to this API's status and body.
 
     No answer in time is a 504, an unusable answer a 502, and no answer at
@@ -298,28 +279,50 @@ def _unreachable_error(
     exception, which can name the host, stays in the log.
     """
     if isinstance(exc, httpx.TimeoutException):
-        api_status = status.HTTP_504_GATEWAY_TIMEOUT
+        code = ErrorCode.UPSTREAM_TIMEOUT
         message = f"{service_name} did not answer in time."
     elif isinstance(exc, _UNUSABLE_ANSWERS):
-        api_status = status.HTTP_502_BAD_GATEWAY
+        code = ErrorCode.UPSTREAM_FAILED
         message = f"{service_name} failed to answer the request."
     else:
-        api_status = status.HTTP_503_SERVICE_UNAVAILABLE
+        code = ErrorCode.UPSTREAM_UNREACHABLE
         message = f"{service_name} could not be reached."
 
     context = {"dataset_id": dataset_id} if dataset_id is not None else {}
     logger.error(f"No usable answer from {service_name}", exc_info=True, **context)
-    return HTTPException(
-        status_code=api_status,
-        detail=ErrorEnvelope(
-            code=api_status,
-            error=message,
-            details={"source": service_name, **context},
-            source=SERVICE_SOURCE,
-            visibility="system",
-            message=message,
-        ).model_dump(exclude_none=True),
+    return ApiError(code, message, context={"source": service_name, **context})
+
+
+def _moma_http_error(response: httpx.Response, message: str, **context) -> ApiError:
+    """MoMa's error answer on a `/dataset/*` route: a 502, whatever its status.
+
+    The callers log the answer themselves.
+    """
+    return ApiError(
+        ErrorCode.UPSTREAM_FAILED,
+        message,
+        context={"source": "MoMa", "statusCode": response.status_code, **context},
+        causes=_causes(response, _error_object(response), MOMA_SOURCE),
     )
+
+
+def _moma_unreachable(message: str, **context) -> ApiError:
+    """No usable answer from MoMa on a `/dataset/*` route: a 503, timeouts included."""
+    return ApiError(
+        ErrorCode.UPSTREAM_UNREACHABLE, message, context={"source": "MoMa", **context}
+    )
+
+
+def _valid_ap(payload: Any) -> APRequest:
+    """The AP a request carries, or a 400 listing what does not match its schema."""
+    try:
+        return APRequest.model_validate(payload)
+    except ValidationError as e:
+        raise ApiError(
+            ErrorCode.INVALID_AP,
+            "The Analytical Pattern is not valid.",
+            context={"errors": field_errors(e.errors())},
+        ) from None
 
 
 class DatasetType(str, Enum):
@@ -585,32 +588,19 @@ async def data_workflow(
     try:
         uuid.UUID(dataset_id)
     except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error="dataset_id must be a UUID.",
-            ).model_dump(exclude_none=True),
-        )
+        raise ApiError(ErrorCode.INVALID_PARAMETER, "dataset_id must be a UUID.")
     if file_name in ("", ".", "..") or Path(file_name).name != file_name:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error="file_name must be a file name, without a folder.",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INVALID_PARAMETER,
+            "file_name must be a file name, without a folder.",
         )
 
     file_bytes = await read_upload(file)
     try:
         s3path = upload_dataset_to_scratchpad(file_bytes, file_name, dataset_id)
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=ErrorEnvelope(
-                code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                error="Failed to upload dataset to scratchpad",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR, "Failed to upload dataset to scratchpad"
         )
 
     return DatasetSuccessEnvelope(
@@ -754,15 +744,10 @@ async def search_datasets(
     page_size = count if count is not None else SEARCH_DEFAULT_COUNT
     start = offset or 0
     if start % page_size:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error=(
-                    f"offset must be a multiple of count ({page_size}): "
-                    "results come in pages of count."
-                ),
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INVALID_PARAMETER,
+            f"offset must be a multiple of count ({page_size}): "
+            "results come in pages of count.",
         )
 
     if (
@@ -770,24 +755,18 @@ async def search_datasets(
         and maxSizeBytes is not None
         and minSizeBytes > maxSizeBytes
     ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error="minSizeBytes must not be greater than maxSizeBytes.",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INVALID_PARAMETER,
+            "minSizeBytes must not be greater than maxSizeBytes.",
         )
 
     # Build params as list of tuples to correctly handle repeated keys (e.g. nodeIds)
     params: list[tuple[str, Any]] = []
     if user_id:
         if len(user_id) > 1:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error="Only one user_id is allowed for filtering datasets.",
-                ).model_dump(exclude_none=True),
+            raise ApiError(
+                ErrorCode.INVALID_PARAMETER,
+                "Only one user_id is allowed for filtering datasets.",
             )
         datasetsUser = get_datasets_by_user(user_id[0])
         if nodeIds:
@@ -917,29 +896,8 @@ async def search_datasets(
                 response_text=e.response.text,
             )
 
-            if e.response.status_code == status.HTTP_404_NOT_FOUND:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=ErrorEnvelope(
-                        code=status.HTTP_404_NOT_FOUND,
-                        error="Dataset search target not found in MoMa",
-                        details={
-                            "source": "MoMa",
-                            "statusCode": e.response.status_code,
-                        },
-                    ).model_dump(exclude_none=True),
-                )
-
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_502_BAD_GATEWAY,
-                    error=f"Error from MoMa API: {e.response.status_code}",
-                    details={
-                        "source": "MoMa",
-                        "statusCode": e.response.status_code,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_http_error(
+                e.response, f"Error from MoMa API: {e.response.status_code}"
             )
         except httpx.RequestError as e:
             logger.error(
@@ -948,17 +906,7 @@ async def search_datasets(
                 error=str(e),
                 timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
             )
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    error="Failed to connect to MoMa API",
-                    details={
-                        "source": "MoMa",
-                        "request_error_type": type(e).__name__,
-                    },
-                ).model_dump(exclude_none=True),
-            )
+            raise _moma_unreachable("Failed to connect to MoMa API")
 
 
 # This endpoint for now does not support filtering
@@ -996,12 +944,10 @@ async def get_dataset(
             )
 
             if response.status_code == status.HTTP_404_NOT_FOUND:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=ErrorEnvelope(
-                        code=status.HTTP_404_NOT_FOUND,
-                        error=f"Dataset with ID {dataset_id} not found",
-                    ).model_dump(exclude_none=True),
+                raise ApiError(
+                    ErrorCode.DATASET_NOT_FOUND,
+                    f"Dataset with ID {dataset_id} not found",
+                    context={"dataset_id": dataset_id},
                 )
 
             response.raise_for_status()
@@ -1024,17 +970,11 @@ async def get_dataset(
                         dataset_id=dataset_id,
                         nodes_count=len(metadata.get("nodes", [])),
                     )
-                    raise HTTPException(
-                        status_code=status.HTTP_502_BAD_GATEWAY,
-                        detail=ErrorEnvelope(
-                            code=status.HTTP_502_BAD_GATEWAY,
-                            error=(
-                                f"The metadata of dataset {dataset_id} has no "
-                                "Dataset node, so it cannot be converted to "
-                                "Croissant."
-                            ),
-                            details={"dataset_id": dataset_id, "source": "MoMa"},
-                        ).model_dump(exclude_none=True),
+                    raise ApiError(
+                        ErrorCode.DATASET_NOT_CONVERTIBLE,
+                        f"The metadata of dataset {dataset_id} has no Dataset "
+                        "node, so it cannot be converted to Croissant.",
+                        context={"dataset_id": dataset_id, "source": "MoMa"},
                     )
                 metadata = json.loads(croissant_jsonld)
 
@@ -1053,45 +993,23 @@ async def get_dataset(
                 status_code=e.response.status_code,
                 response_text=e.response.text,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_502_BAD_GATEWAY,
-                    error=f"Error from MoMa API: {e.response.status_code}",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "statusCode": e.response.status_code,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_http_error(
+                e.response,
+                f"Error from MoMa API: {e.response.status_code}",
+                dataset_id=dataset_id,
             )
-        except httpx.RequestError as e:
+        except httpx.RequestError:
             logger.error(
                 "MoMa API request error during dataset fetch",
                 dataset_id=dataset_id,
                 timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
                 exc_info=True,
             )
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    error="Failed to connect to MoMa API",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "request_error_type": type(e).__name__,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_unreachable(
+                "Failed to connect to MoMa API", dataset_id=dataset_id
             )
         except Exception:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    error="Unexpected Internal Server error",
-                ).model_dump(exclude_none=True),
-            )
+            raise ApiError(ErrorCode.INTERNAL_ERROR, "Unexpected Internal Server error")
 
 
 @router.post(
@@ -1123,21 +1041,12 @@ async def register_dataset(
         )
 
         if not filtered_nodes:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error="No Dataset node found in AP",
-                ).model_dump(exclude_none=True),
-            )
+            raise ApiError(ErrorCode.INVALID_AP, "No Dataset node found in AP")
 
         if len(filtered_nodes) != 1:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error="Register AP must contain exactly one Dataset node.",
-                ).model_dump(exclude_none=True),
+            raise ApiError(
+                ErrorCode.INVALID_AP,
+                "Register AP must contain exactly one Dataset node.",
             )
 
         dataset_node = filtered_nodes[0]
@@ -1151,12 +1060,8 @@ async def register_dataset(
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=ErrorEnvelope(
-                code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                error="Unexpected error during the dataset extraction",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR, "Unexpected error during the dataset extraction"
         )
 
     async with httpx.AsyncClient(
@@ -1170,12 +1075,10 @@ async def register_dataset(
             )
 
             if exists:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=ErrorEnvelope(
-                        code=status.HTTP_409_CONFLICT,
-                        error=f"Dataset with ID {dataset_id} already exists in Neo4j",
-                    ).model_dump(exclude_none=True),
+                raise ApiError(
+                    ErrorCode.DATASET_ALREADY_REGISTERED,
+                    f"Dataset with ID {dataset_id} already exists",
+                    context={"dataset_id": dataset_id},
                 )
         except HTTPException:
             raise
@@ -1186,17 +1089,10 @@ async def register_dataset(
                 status_code=e.response.status_code,
                 response_text=e.response.text,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_502_BAD_GATEWAY,
-                    error="MoMa API error while checking dataset existence",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "statusCode": e.response.status_code,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_http_error(
+                e.response,
+                "MoMa API error while checking dataset existence",
+                dataset_id=dataset_id,
             )
         except httpx.RequestError as e:
             logger.error(
@@ -1206,25 +1102,14 @@ async def register_dataset(
                 error=str(e),
                 timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
             )
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    error="Failed to connect to MoMa API while checking dataset existence",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "request_error_type": type(e).__name__,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_unreachable(
+                "Failed to connect to MoMa API while checking dataset existence",
+                dataset_id=dataset_id,
             )
         except Exception:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    error="Unexpected error while checking dataset existence",
-                ).model_dump(exclude_none=True),
+            raise ApiError(
+                ErrorCode.INTERNAL_ERROR,
+                "Unexpected error while checking dataset existence",
             )
 
         # Create the dataset node via POST /datasets
@@ -1267,17 +1152,10 @@ async def register_dataset(
                 status_code=e.response.status_code,
                 response_text=e.response.text,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_502_BAD_GATEWAY,
-                    error=f"Error from MoMa API (Status: {e.response.status_code})",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "statusCode": e.response.status_code,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_http_error(
+                e.response,
+                f"Error from MoMa API (Status: {e.response.status_code})",
+                dataset_id=dataset_id,
             )
         except httpx.RequestError as e:
             logger.error(
@@ -1287,17 +1165,8 @@ async def register_dataset(
                 error=str(e),
                 timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
             )
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    error="Failed to connect to MoMa API",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "request_error_type": type(e).__name__,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_unreachable(
+                "Failed to connect to MoMa API", dataset_id=dataset_id
             )
         except Exception as e:
             logger.error(
@@ -1307,13 +1176,27 @@ async def register_dataset(
                 error=str(e),
                 exc_info=True,
             )
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    error="Unexpected error",
-                ).model_dump(exclude_none=True),
-            )
+            raise ApiError(ErrorCode.INTERNAL_ERROR, "Unexpected error")
+
+
+def _invalid_location(reason: str) -> ApiError:
+    """A dataset ID or `archivedAt` that `PUT /dataset/load` will not move.
+
+    The reason names what the caller sent, never the mount paths.
+    """
+    return ApiError(
+        ErrorCode.INVALID_DATASET_LOCATION, f"Invalid input format: {reason}"
+    )
+
+
+def _load_failed(reason: str, dataset_path: str, rolled_back: bool) -> str:
+    """The message of a load that moved the files but could not record it."""
+    where = (
+        f"The files were moved back to {dataset_path}."
+        if rolled_back
+        else "The files could not be moved back, and may be left at their new location."
+    )
+    return f"The dataset was not loaded: {reason}. {where}"
 
 
 # TODO: check if dataset with such ID is already registered and is in "loaded" state
@@ -1339,21 +1222,12 @@ async def load_dataset(
         filtered_nodes, _ = extract_from_AP(ap_payload, target_labels={"sc:Dataset"})
 
         if not filtered_nodes:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error="No Dataset node found in AP",
-                ).model_dump(exclude_none=True),
-            )
+            raise ApiError(ErrorCode.INVALID_AP, "No Dataset node found in AP")
 
         if len(filtered_nodes) != 1:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error=f"Expected exactly 1 Dataset node, found {len(filtered_nodes)}",
-                ).model_dump(exclude_none=True),
+            raise ApiError(
+                ErrorCode.INVALID_AP,
+                f"Expected exactly 1 Dataset node, found {len(filtered_nodes)}",
             )
 
         dataset_node = filtered_nodes[0]
@@ -1369,17 +1243,15 @@ async def load_dataset(
         )
 
         if not dataset_path:
-            raise ValueError("Dataset 'archivedAt' property is missing")
+            raise ApiError(
+                ErrorCode.INVALID_AP, "Dataset 'archivedAt' property is missing"
+            )
 
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=ErrorEnvelope(
-                code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                error="Unexpected error during dataset extraction",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR, "Unexpected error during dataset extraction"
         )
 
     # Pre-check: Verify dataset exists in Neo4j with the provided status (fallback to 'staged')
@@ -1403,16 +1275,12 @@ async def load_dataset(
 
         if not exists:
             msg = (
-                f"Dataset with ID {dataset_id} does not exist in Neo4j"
+                f"Dataset with ID {dataset_id} does not exist"
                 + (f" with status '{effective_status}'." if effective_status else ".")
                 + " Please register the dataset first using /dataset/register endpoint."
             )
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_404_NOT_FOUND,
-                    error=msg,
-                ).model_dump(exclude_none=True),
+            raise ApiError(
+                ErrorCode.DATASET_NOT_FOUND, msg, context={"dataset_id": dataset_id}
             )
     except HTTPException:
         raise
@@ -1423,17 +1291,10 @@ async def load_dataset(
             status_code=e.response.status_code,
             response_text=e.response.text,
         )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=ErrorEnvelope(
-                code=status.HTTP_502_BAD_GATEWAY,
-                error="MoMa API error while verifying dataset existence",
-                details={
-                    "dataset_id": dataset_id,
-                    "source": "MoMa",
-                    "statusCode": e.response.status_code,
-                },
-            ).model_dump(exclude_none=True),
+        raise _moma_http_error(
+            e.response,
+            "MoMa API error while verifying dataset existence",
+            dataset_id=dataset_id,
         )
     except httpx.RequestError as e:
         logger.error(
@@ -1443,31 +1304,17 @@ async def load_dataset(
             error=str(e),
             timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
         )
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=ErrorEnvelope(
-                code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                error="Failed to connect to MoMa API while verifying dataset existence",
-                details={
-                    "dataset_id": dataset_id,
-                    "source": "MoMa",
-                    "request_error_type": type(e).__name__,
-                },
-            ).model_dump(exclude_none=True),
+        raise _moma_unreachable(
+            "Failed to connect to MoMa API while verifying dataset existence",
+            dataset_id=dataset_id,
         )
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=ErrorEnvelope(
-                code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                error="Failed to verify dataset existence in Neo4j",
-            ).model_dump(exclude_none=True),
-        )
+        raise ApiError(ErrorCode.INTERNAL_ERROR, "Failed to verify dataset existence")
 
     # Validate and move the dataset files
     try:
         if not dataset_path.startswith("s3://"):
-            raise ValueError(
+            raise _invalid_location(
                 f"Invalid S3 URI. Found '{dataset_path}'. Must start with s3://"
             )
 
@@ -1477,7 +1324,9 @@ async def load_dataset(
         # folder inside DATASET_DIR; with `force`, a dataset already in place
         # may name its own folder.
         if not re.fullmatch(r"[A-Za-z0-9_-]+", str(dataset_id)):
-            raise ValueError("The dataset ID may hold only letters, digits, - and _")
+            raise _invalid_location(
+                "The dataset ID may hold only letters, digits, - and _"
+            )
         path_without_s3_prefix = dataset_path.split("s3://", 1)[1]
         source_path = S3_MOUNT / path_without_s3_prefix
         target_path = Path(DATASET_DIR) / str(dataset_id)
@@ -1488,62 +1337,43 @@ async def load_dataset(
         ]
         source, target = source_path.resolve(), target_path.resolve()
         if Path(DATASET_DIR).resolve() not in target.parents:
-            raise ValueError("The dataset ID must not name a path")
+            raise _invalid_location("The dataset ID must not name a path")
         in_a_source_folder = any(folder in source.parents for folder in source_folders)
         if not in_a_source_folder and not (force and source == target):
-            raise ValueError(
+            raise _invalid_location(
                 "'archivedAt' must name a folder in s3://scratchpad/ "
                 "or s3://dataset_staging/"
             )
 
         # Error messages name what the caller sent, never the mount paths.
         if not source_path.exists():
-            raise FileNotFoundError(f"No folder at {dataset_path}")
+            raise ApiError(
+                ErrorCode.DATASET_FILES_NOT_FOUND, f"No folder at {dataset_path}"
+            )
         if not source_path.is_dir():
-            raise ValueError("'archivedAt' must name a folder, not a file")
+            raise _invalid_location("'archivedAt' must name a folder, not a file")
 
         if target_path.exists():
             # If force is True and source and target resolve to the same path, skip the move
             if force and source_path.resolve() == target_path.resolve():
                 pass
             else:
-                raise FileExistsError(f"Dataset {dataset_id} is already loaded")
+                raise ApiError(
+                    ErrorCode.DATASET_ALREADY_LOADED,
+                    f"Dataset {dataset_id} is already loaded",
+                    context={"dataset_id": dataset_id},
+                )
         else:
             shutil.move(str(source_path), str(target_path))
         new_path = f"s3://dataset/{dataset_id}"
 
-    except FileNotFoundError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=ErrorEnvelope(
-                code=status.HTTP_404_NOT_FOUND,
-                error=f"{str(e)}",
-            ).model_dump(exclude_none=True),
-        )
-    except FileExistsError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=ErrorEnvelope(
-                code=status.HTTP_409_CONFLICT,
-                error=f"{str(e)}",
-            ).model_dump(exclude_none=True),
-        )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error=f"Invalid input format: {str(e)}",
-            ).model_dump(exclude_none=True),
-        )
+    except HTTPException:
+        raise
+    except ValueError:
+        # Such as a null byte in the path.
+        raise _invalid_location("'archivedAt' is not a valid location")
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=ErrorEnvelope(
-                code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                error="Unexpected error during file move",
-            ).model_dump(exclude_none=True),
-        )
+        raise ApiError(ErrorCode.INTERNAL_ERROR, "Unexpected error during file move")
 
     # Update the dataset metadata in Neo4j via PATCH /nodes/{id}
     async with httpx.AsyncClient(
@@ -1590,12 +1420,6 @@ async def load_dataset(
             except Exception as rollback_exc:
                 rollback_error = rollback_exc
 
-            error_msg = f"Error from MoMa API (Status: {e.response.status_code})"
-            if rollback_error:
-                error_msg += (
-                    " [ROLLBACK FAILED: the file may be left at its new location]"
-                )
-
             logger.error(
                 "MoMa API HTTP error during dataset load",
                 dataset_id=dataset_id,
@@ -1606,18 +1430,15 @@ async def load_dataset(
                 target_path=str(target_path),
             )
 
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_502_BAD_GATEWAY,
-                    error=f"Dataset load failed during Neo4j update (file rolled back to {dataset_path}): {error_msg}",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "statusCode": e.response.status_code,
-                        "rollback_failed": rollback_error is not None,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_http_error(
+                e.response,
+                _load_failed(
+                    f"error from MoMa API (Status: {e.response.status_code})",
+                    dataset_path,
+                    rolled_back=rollback_error is None,
+                ),
+                dataset_id=dataset_id,
+                rollback_failed=rollback_error is not None,
             )
         except httpx.RequestError as e:
             rollback_error = None
@@ -1638,24 +1459,14 @@ async def load_dataset(
                 target_path=str(target_path),
             )
 
-            error_msg = "Failed to connect to MoMa API"
-            if rollback_error:
-                error_msg += (
-                    " [ROLLBACK FAILED: the file may be left at its new location]"
-                )
-
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    error=f"Dataset load failed during Neo4j update (file rolled back to {dataset_path}): {error_msg}",
-                    details={
-                        "dataset_id": dataset_id,
-                        "source": "MoMa",
-                        "request_error_type": type(e).__name__,
-                        "rollback_failed": rollback_error is not None,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_unreachable(
+                _load_failed(
+                    "failed to connect to MoMa API",
+                    dataset_path,
+                    rolled_back=rollback_error is None,
+                ),
+                dataset_id=dataset_id,
+                rollback_failed=rollback_error is not None,
             )
         except Exception as e:
             # Rollback: Move file back to original location
@@ -1665,12 +1476,6 @@ async def load_dataset(
                     shutil.move(str(target_path), str(source_path))
             except Exception as rollback_exc:
                 rollback_error = rollback_exc
-
-            error_msg = "Unexpected error"
-            if rollback_error:
-                error_msg += (
-                    " [ROLLBACK FAILED: the file may be left at its new location]"
-                )
 
             logger.error(
                 "Unexpected error during dataset load MoMa update",
@@ -1683,12 +1488,17 @@ async def load_dataset(
                 exc_info=True,
             )
 
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    error=f"Dataset load failed during Neo4j update (file rolled back to {dataset_path}): {error_msg}",
-                ).model_dump(exclude_none=True),
+            raise ApiError(
+                ErrorCode.INTERNAL_ERROR,
+                _load_failed(
+                    "unexpected error",
+                    dataset_path,
+                    rolled_back=rollback_error is None,
+                ),
+                context={
+                    "dataset_id": dataset_id,
+                    "rollback_failed": rollback_error is not None,
+                },
             )
 
     # Upload dataset to catalogue
@@ -1708,12 +1518,9 @@ async def load_dataset(
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=ErrorEnvelope(
-                code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                error="Dataset updated in Neo4j but failed to upload to catalogue",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR,
+            "Dataset loaded, but failed to upload to catalogue",
         )
 
     return APSuccessEnvelope(
@@ -1765,12 +1572,9 @@ async def update_dataset(
         user_id = extract_user_id_from_ap(ap_payload)
 
         if not filtered_nodes:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error="No Dataset/FileObject/RecordSet nodes found in AP",
-                ).model_dump(exclude_none=True),
+            raise ApiError(
+                ErrorCode.INVALID_AP,
+                "No Dataset/FileObject/RecordSet nodes found in AP",
             )
 
         # Get Dataset node IDs for existence check
@@ -1781,13 +1585,7 @@ async def update_dataset(
         ]
 
         if not dataset_ids:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error="No Dataset nodes found in AP",
-                ).model_dump(exclude_none=True),
-            )
+            raise ApiError(ErrorCode.INVALID_AP, "No Dataset nodes found in AP")
 
         logger.info(
             "Parsed dataset update payload",
@@ -1799,13 +1597,7 @@ async def update_dataset(
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=ErrorEnvelope(
-                code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                error="Failed to parse AP",
-            ).model_dump(exclude_none=True),
-        )
+        raise ApiError(ErrorCode.INTERNAL_ERROR, "Failed to parse AP")
 
     async with httpx.AsyncClient(
         timeout=MOMA_REQUEST_TIMEOUT_SECONDS,
@@ -1839,15 +1631,11 @@ async def update_dataset(
                 )
 
                 if not exists:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail=ErrorEnvelope(
-                            code=status.HTTP_404_NOT_FOUND,
-                            error=(
-                                f"Dataset with ID {dataset_id} not found. "
-                                "Please register it first using /dataset/register."
-                            ),
-                        ).model_dump(exclude_none=True),
+                    raise ApiError(
+                        ErrorCode.DATASET_NOT_FOUND,
+                        f"Dataset with ID {dataset_id} not found. "
+                        "Please register it first using /dataset/register.",
+                        context={"dataset_id": dataset_id},
                     )
 
         except HTTPException:
@@ -1859,17 +1647,10 @@ async def update_dataset(
                 status_code=e.response.status_code,
                 response_text=e.response.text,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_502_BAD_GATEWAY,
-                    error="MoMa API error while verifying dataset existence",
-                    details={
-                        "dataset_ids": dataset_ids,
-                        "source": "MoMa",
-                        "statusCode": e.response.status_code,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_http_error(
+                e.response,
+                "MoMa API error while verifying dataset existence",
+                dataset_ids=dataset_ids,
             )
         except httpx.RequestError as e:
             logger.error(
@@ -1879,25 +1660,13 @@ async def update_dataset(
                 error=str(e),
                 timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
             )
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    error="Failed to connect to MoMa API while verifying dataset existence",
-                    details={
-                        "dataset_ids": dataset_ids,
-                        "source": "MoMa",
-                        "request_error_type": type(e).__name__,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_unreachable(
+                "Failed to connect to MoMa API while verifying dataset existence",
+                dataset_ids=dataset_ids,
             )
         except Exception:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    error="Failed to verify dataset existence",
-                ).model_dump(exclude_none=True),
+            raise ApiError(
+                ErrorCode.INTERNAL_ERROR, "Failed to verify dataset existence"
             )
 
         # Step 2: Ensure every node has a properties field (required by MoMa),
@@ -1979,17 +1748,10 @@ async def update_dataset(
                 status_code=e.response.status_code,
                 response_body=e.response.text,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_502_BAD_GATEWAY,
-                    error=f"Failed to upsert dataset: HTTP {e.response.status_code}",
-                    details={
-                        "dataset_ids": dataset_ids,
-                        "source": "MoMa",
-                        "statusCode": e.response.status_code,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_http_error(
+                e.response,
+                f"Failed to upsert dataset: HTTP {e.response.status_code}",
+                dataset_ids=dataset_ids,
             )
         except httpx.RequestError as e:
             logger.error(
@@ -1999,17 +1761,8 @@ async def update_dataset(
                 error=str(e),
                 timeout_seconds=MOMA_REQUEST_TIMEOUT_SECONDS,
             )
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    error="Failed to connect to MoMa API",
-                    details={
-                        "dataset_ids": dataset_ids,
-                        "source": "MoMa",
-                        "request_error_type": type(e).__name__,
-                    },
-                ).model_dump(exclude_none=True),
+            raise _moma_unreachable(
+                "Failed to connect to MoMa API", dataset_ids=dataset_ids
             )
         except Exception as e:
             logger.error(
@@ -2019,13 +1772,7 @@ async def update_dataset(
                 error=str(e),
                 exc_info=True,
             )
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    error="Unexpected error during upsert",
-                ).model_dump(exclude_none=True),
-            )
+            raise ApiError(ErrorCode.INTERNAL_ERROR, "Unexpected error during upsert")
 
     return APSuccessEnvelope(
         code=status.HTTP_200_OK,
@@ -2076,13 +1823,7 @@ async def execute_and_store(
     # Strip the API prefix to get the route path
     route_path = request.url.path.replace("/api/v1", "", 1)
     if route_path not in EXTERNAL_SERVICES:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=ErrorEnvelope(
-                code=status.HTTP_404_NOT_FOUND,
-                error=f"Unknown endpoint: {route_path}",
-            ).model_dump(exclude_none=True),
-        )
+        raise ApiError(ErrorCode.ROUTE_NOT_FOUND, f"Unknown endpoint: {route_path}")
     service = EXTERNAL_SERVICES[route_path]
 
     # Parse payload from either file or JSON body
@@ -2093,13 +1834,9 @@ async def execute_and_store(
         content = await read_upload(file)
         try:
             payload_data = json.loads(content)
-        except json.JSONDecodeError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error=f"Invalid JSON in uploaded file: {str(e)}",
-                ).model_dump(exclude_none=True),
+        except ValueError:
+            raise ApiError(
+                ErrorCode.INVALID_BODY, "The uploaded file is not valid JSON."
             )
     elif body:
         # Use JSON body directly (automatic FastAPI parsing)
@@ -2114,14 +1851,11 @@ async def execute_and_store(
             pass
 
     if not payload_data or "ap" not in payload_data:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error="Request must include either a JSON file upload or JSON body with 'ap' field",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INVALID_BODY,
+            "Request must include either a JSON file upload or JSON body with 'ap' field",
         )
-    ap_obj = APRequest.model_validate(payload_data["ap"])
+    ap_obj = _valid_ap(payload_data["ap"])
     payload_data["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
     try:
         async with httpx.AsyncClient(
@@ -2172,13 +1906,7 @@ async def execute_and_store_query_disambiguation(
     # Strip the API prefix to get the route path
     route_path = request.url.path.replace("/api/v1", "", 1)
     if route_path not in EXTERNAL_SERVICES:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=ErrorEnvelope(
-                code=status.HTTP_404_NOT_FOUND,
-                error=f"Unknown endpoint: {route_path}",
-            ).model_dump(exclude_none=True),
-        )
+        raise ApiError(ErrorCode.ROUTE_NOT_FOUND, f"Unknown endpoint: {route_path}")
     service = EXTERNAL_SERVICES[route_path]
 
     # Parse payload from either file or JSON body
@@ -2189,13 +1917,9 @@ async def execute_and_store_query_disambiguation(
         content = await read_upload(file)
         try:
             payload_data = json.loads(content)
-        except json.JSONDecodeError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error=f"Invalid JSON in uploaded file: {str(e)}",
-                ).model_dump(exclude_none=True),
+        except ValueError:
+            raise ApiError(
+                ErrorCode.INVALID_BODY, "The uploaded file is not valid JSON."
             )
     elif body:
         # Use JSON body directly (automatic FastAPI parsing)
@@ -2210,14 +1934,11 @@ async def execute_and_store_query_disambiguation(
             pass
 
     if not payload_data or "ap" not in payload_data:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error="Request must include either a JSON file upload or JSON body with 'ap' field",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INVALID_BODY,
+            "Request must include either a JSON file upload or JSON body with 'ap' field",
         )
-    ap_obj = APRequest.model_validate(payload_data["ap"])
+    ap_obj = _valid_ap(payload_data["ap"])
 
     payload_data["ap"] = ap_obj.model_dump(by_alias=True, exclude_defaults=True)
     try:
@@ -2270,13 +1991,7 @@ async def execute_and_store_dataset_recommendations(
     # Strip the API prefix to get the route path
     route_path = request.url.path.replace("/api/v1", "", 1)
     if route_path not in EXTERNAL_SERVICES:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=ErrorEnvelope(
-                code=status.HTTP_404_NOT_FOUND,
-                error=f"Unknown endpoint: {route_path}",
-            ).model_dump(exclude_none=True),
-        )
+        raise ApiError(ErrorCode.ROUTE_NOT_FOUND, f"Unknown endpoint: {route_path}")
     service = EXTERNAL_SERVICES[route_path]
 
     # Parse payload from either file or JSON body
@@ -2287,13 +2002,9 @@ async def execute_and_store_dataset_recommendations(
         content = await read_upload(file)
         try:
             payload_data = json.loads(content)
-        except json.JSONDecodeError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error=f"Invalid JSON in uploaded file: {str(e)}",
-                ).model_dump(exclude_none=True),
+        except ValueError:
+            raise ApiError(
+                ErrorCode.INVALID_BODY, "The uploaded file is not valid JSON."
             )
     elif body:
         # Use JSON body directly (automatic FastAPI parsing)
@@ -2308,12 +2019,9 @@ async def execute_and_store_dataset_recommendations(
             pass
 
     if not payload_data or "ap" not in payload_data:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error="Request must include either a JSON file upload or JSON body with 'ap' field",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INVALID_BODY,
+            "Request must include either a JSON file upload or JSON body with 'ap' field",
         )
 
     try:
@@ -2838,7 +2546,7 @@ def execute_query_xml(csv_name, query, software, xml_path):
 
 # Get the properties of a node from MoMa given its ID. This is needed to get the contentUrl of the datasets, which is required to execute the query
 async def get_node_properties(node_id, token: Optional[str] = None) -> Dict[str, Any]:
-    """Fetch node properties from MoMa2 API"""
+    """Fetch from MoMa the properties of a file or connection a query reads."""
     endpoint = f"{MOMA_URL}nodes/{node_id}"
     try:
         async with httpx.AsyncClient(
@@ -2852,29 +2560,20 @@ async def get_node_properties(node_id, token: Optional[str] = None) -> Dict[str,
         # Check if node was not found
         if response.status_code == 404:
             logger.error(
-                f"Node with ID '{node_id}' not found in MoMa2. Response: {response.text}"
+                "Node of a query not found in MoMa",
+                node_id=node_id,
+                response_text=response.text,
             )
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"The fileObject/databaseConnection have not been found in MoMa (node ID: '{node_id}'). Please make sure that the dataset is well onboarded.",
+            raise ApiError(
+                ErrorCode.QUERY_SOURCE_NOT_FOUND,
+                f"The fileObject/databaseConnection has not been found (node ID: '{node_id}'). Please make sure that the dataset is well onboarded.",
+                context={"node_id": node_id},
+                causes=_causes(response, _error_object(response), MOMA_SOURCE),
             )
 
         # Check for other HTTP errors
         if not response.is_success:
-            logger.error(
-                "MoMa API error while fetching node properties",
-                node_id=node_id,
-                status_code=response.status_code,
-                response_text=response.text,
-            )
-            raise HTTPException(
-                status_code=response.status_code,
-                detail=ErrorEnvelope(
-                    code=response.status_code,
-                    error=f"MoMa2 API error {response.status_code} for node '{node_id}'",
-                    details={"source": "MoMa", "statusCode": response.status_code},
-                ).model_dump(exclude_none=True),
-            )
+            raise _upstream_http_error(response, "MoMa", MOMA_SOURCE)
 
         try:
             response_payload = response.json()
@@ -2887,22 +2586,14 @@ async def get_node_properties(node_id, token: Optional[str] = None) -> Dict[str,
         properties = response_payload.get("properties", {})
         return properties
 
-    except httpx.ConnectError:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Cannot reach MoMa2 API",
-        )
-    except httpx.TimeoutException:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=f"MoMa2 API request timed out. Node: {node_id}",
-        )
+    except httpx.RequestError as e:
+        raise _unreachable_error(e, "MoMa")
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Error fetching node properties from MoMa2",
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR,
+            "Failed to read the properties of a file or database connection",
         )
 
 
@@ -2932,12 +2623,9 @@ async def polyglot_query(
     except HTTPException:
         raise
     except _QueryRefused as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise ApiError(ErrorCode.QUERY_REFUSED, str(e))
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to execute query",
-        )
+        raise ApiError(ErrorCode.INTERNAL_ERROR, "Failed to execute query")
 
 
 # Queries run one at a time, as they did when they ran on the event loop:
@@ -3016,15 +2704,12 @@ async def get_query_result(
         results = get_results_uuid(dataset_id, line=lines)
         return results
     except FileNotFoundError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Result for dataset ID '{dataset_id}' not found.",
+        raise ApiError(
+            ErrorCode.QUERY_RESULT_NOT_FOUND,
+            f"Result for dataset ID '{dataset_id}' not found.",
         )
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to retrieve query result",
-        )
+        raise ApiError(ErrorCode.INTERNAL_ERROR, "Failed to retrieve query result")
 
 
 @router.post("/in-dataset-discovery/text2sql", response_model=APResponseSuccessEnvelope)
@@ -3044,13 +2729,7 @@ async def execute_and_store_idd(
     # Strip the API prefix to get the route path
     route_path = request.url.path.replace("/api/v1", "", 1)
     if route_path not in EXTERNAL_SERVICES:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=ErrorEnvelope(
-                code=status.HTTP_404_NOT_FOUND,
-                error=f"Unknown endpoint: {route_path}",
-            ).model_dump(exclude_none=True),
-        )
+        raise ApiError(ErrorCode.ROUTE_NOT_FOUND, f"Unknown endpoint: {route_path}")
     service = EXTERNAL_SERVICES[route_path]
 
     # Parse payload from either file or JSON body
@@ -3061,13 +2740,9 @@ async def execute_and_store_idd(
         content = await read_upload(file)
         try:
             payload_data = json.loads(content)
-        except json.JSONDecodeError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error=f"Invalid JSON in uploaded file: {str(e)}",
-                ).model_dump(exclude_none=True),
+        except ValueError:
+            raise ApiError(
+                ErrorCode.INVALID_BODY, "The uploaded file is not valid JSON."
             )
     elif body:
         # Keep full JSON body so we preserve optional metadata keys if present.
@@ -3082,43 +2757,23 @@ async def execute_and_store_idd(
             pass
 
     if not isinstance(payload_data, dict) or not payload_data:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error="Request must include a valid JSON payload as file upload or request body.",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INVALID_BODY,
+            "Request must include a valid JSON payload as file upload or request body.",
         )
 
     # Accept both wrapped payloads ({"ap": {...}}) and raw AP JSON payloads.
     has_ap_wrapper = "ap" in payload_data
     ap_payload = payload_data.get("ap") if has_ap_wrapper else payload_data
     if not isinstance(ap_payload, dict):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error="The AP payload must be a JSON object.",
-            ).model_dump(exclude_none=True),
-        )
+        raise ApiError(ErrorCode.INVALID_BODY, "The AP payload must be a JSON object.")
 
     logger.info(
         f"Received AP for {service['name']}",
         ap=ap_payload,
     )
 
-    try:
-        APRequest.model_validate(ap_payload)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error=f"Invalid AP payload: {str(e)}",
-            ).model_dump(exclude_none=True),
-        )
-
-    ap = add_sql_operators_to_ap(ap_payload)
+    ap = add_sql_operators_to_ap(_valid_ap(ap_payload))
     logger.info(
         "Updated AP",
         ap=ap,
@@ -3248,76 +2903,41 @@ async def ap_storage(
     token: str = Depends(security.oauth2_scheme),
     token_payload: dict[str, Any] = Depends(security.require_uploader),
 ):
-    parsed_request: Optional[WrappedAPRequest] = None
-
     # Ensure at least one input is provided
     if body is None and file is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error="You must provide either 'body' or 'file'.",
-            ).model_dump(exclude_none=True),
+        raise ApiError(
+            ErrorCode.INVALID_BODY, "You must provide either 'body' or 'file'."
         )
 
-    if body is not None:
-        try:
-            ap_dict = json.loads(body)
-            parsed_request = WrappedAPRequest.model_validate(ap_dict)
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error=f"Invalid JSON: {e}",
-                ).model_dump(exclude_none=True),
-            )
-    elif file is not None:
-        content = await read_upload(file)
-        try:
-            ap_dict = json.loads(content)
-            parsed_request = WrappedAPRequest.model_validate(ap_dict)
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error=f"Invalid file content: {e}",
-                ).model_dump(exclude_none=True),
-            )
-
-    if parsed_request is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error="Unable to parse request payload.",
-            ).model_dump(exclude_none=True),
+    content = body if body is not None else await read_upload(file)
+    try:
+        wrapped = json.loads(content)
+    except ValueError:
+        raise ApiError(ErrorCode.INVALID_BODY, "The request is not valid JSON.")
+    if not isinstance(wrapped, dict) or "ap" not in wrapped:
+        raise ApiError(
+            ErrorCode.INVALID_BODY, "The request must be a JSON object with an 'ap'."
         )
-
-    payload_data = parsed_request.ap
+    payload_data = _valid_ap(wrapped["ap"])
     try:
         store_AP_in_grafeo(payload_data)
         return {
             "code": status.HTTP_201_CREATED,
             "message": "AP successfully stored in Grafeo",
         }
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ErrorEnvelope(
-                code=status.HTTP_400_BAD_REQUEST,
-                error=str(e),
-            ).model_dump(exclude_none=True),
+    except IncompleteAP:
+        raise ApiError(
+            ErrorCode.INVALID_AP,
+            "The AP must have an 'Analytical_Pattern' node and a 'Task' node.",
+        )
+    except APAlreadyStored:
+        raise ApiError(
+            ErrorCode.AP_ALREADY_STORED,
+            "An AP log with the ID of this AP, of its task or of one of its "
+            "operators already exists.",
         )
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=ErrorEnvelope(
-                code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                error="Failed to store AP in Grafeo",
-            ).model_dump(exclude_none=True),
-        )
+        raise ApiError(ErrorCode.INTERNAL_ERROR, "Failed to store the AP log")
 
 
 @router.get("/aplog/get/{ap_id}")
@@ -3371,16 +2991,15 @@ def get_full_aplog(ap_id: str, token, txId=None):
         graphs = get_full_aplogs([ap_id], txId)
         graph = graphs[ap_id]
         if not graph["ap"]["nodes"]:
-            raise HTTPException(
-                status_code=404, detail=f"AP with id '{ap_id}' not found in Grafeo."
+            raise ApiError(
+                ErrorCode.AP_LOG_NOT_FOUND, f"AP log with id '{ap_id}' not found"
             )
         return graph
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to retrieve AP log '{ap_id}' from Grafeo",
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR, f"Failed to retrieve AP log with id '{ap_id}'"
         )
     finally:
         if owns_tx and txId is not None:
@@ -3401,28 +3020,25 @@ async def search_APs(
 ):
     ## Check of the parameters added
     if startDate and len(startDate) > 1:
-        raise HTTPException(
-            status_code=400, detail="Only one startDate value is allowed"
+        raise ApiError(
+            ErrorCode.INVALID_PARAMETER, "Only one startDate value is allowed"
         )
     if endDate and len(endDate) > 1:
-        raise HTTPException(status_code=400, detail="Only one endDate value is allowed")
+        raise ApiError(ErrorCode.INVALID_PARAMETER, "Only one endDate value is allowed")
     for name, values in (("startDate", startDate), ("endDate", endDate)):
         if values and not _is_date(values[0]):
-            raise HTTPException(
-                status_code=400, detail=f"{name} must be a date, YYYY-MM-DD"
+            raise ApiError(
+                ErrorCode.INVALID_PARAMETER, f"{name} must be a date, YYYY-MM-DD"
             )
     if operator:
         allowed = [e.value for e in OPERATOR_LABELS]
 
         for op in operator:
             if op not in allowed:
-                raise HTTPException(
-                    status_code=400,
-                    detail={
-                        "code": 400,
-                        "message": f"Invalid operator value: '{op}'",
-                        "allowed_values": allowed,
-                    },
+                raise ApiError(
+                    ErrorCode.INVALID_PARAMETER,
+                    f"Invalid operator value: '{op}'",
+                    context={"allowed_values": allowed},
                 )
     gql_query = get_aps(
         userId=userId,
@@ -3478,8 +3094,8 @@ async def search_APs(
             ap_graph = {"ap": {"nodes": nodes, "edges": edges}}
             response.append(ap_graph)
     if len(response) == 0:
-        raise HTTPException(
-            status_code=404, detail="No AP logs found with the input parameters."
+        raise ApiError(
+            ErrorCode.AP_LOG_NOT_FOUND, "No AP logs found with the input parameters."
         )
     return APlogSuccessEnvelope(
         code=200,
@@ -3802,9 +3418,8 @@ async def delete_aplog(
         tx_id = grafeo_begin()
         own = _aplog_own_nodes(tx_id, ap_id)
         if not own:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"AP log with id '{ap_id}' not found",
+            raise ApiError(
+                ErrorCode.AP_LOG_NOT_FOUND, f"AP log with id '{ap_id}' not found"
             )
         _run_grafeo_query_in_tx(
             tx_id, f"MATCH (n) WHERE id(n) IN {own} DETACH DELETE n"
@@ -3816,9 +3431,8 @@ async def delete_aplog(
         raise
     except Exception:
         logger.exception("AP log delete failed", ap_id=ap_id)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to delete AP log with id '{ap_id}'",
+        raise ApiError(
+            ErrorCode.INTERNAL_ERROR, f"Failed to delete AP log with id '{ap_id}'"
         )
     finally:
         if tx_id is not None:
@@ -3853,13 +3467,9 @@ async def register_dataset_linking(
         content = await read_upload(file)
         try:
             payload_data = json.loads(content)
-        except json.JSONDecodeError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_400_BAD_REQUEST,
-                    error=f"Invalid JSON in uploaded file: {str(e)}",
-                ).model_dump(exclude_none=True),
+        except ValueError:
+            raise ApiError(
+                ErrorCode.INVALID_BODY, "The uploaded file is not valid JSON."
             )
     elif body:
         # Use JSON body directly (automatic FastAPI parsing)
@@ -3873,7 +3483,7 @@ async def register_dataset_linking(
         except (json.JSONDecodeError, ValueError):
             pass
 
-    ap_obj = APRequest.model_validate(payload_data)
+    ap_obj = _valid_ap(payload_data)
     payload_data = ap_obj.model_dump(by_alias=True)
     try:
         async with httpx.AsyncClient(
@@ -4042,10 +3652,4 @@ async def list_dataset_linking(
         except httpx.RequestError as e:
             raise _unreachable_error(e, "MoMa", dataset_id=dataset_id)
         except Exception:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=ErrorEnvelope(
-                    code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    error="Unexpected Internal Server error",
-                ).model_dump(exclude_none=True),
-            )
+            raise ApiError(ErrorCode.INTERNAL_ERROR, "Unexpected Internal Server error")

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 import structlog
 
 from dmm_api.config import OIDC_ISSUER_URL
+from dmm_api.errors import ApiError, ErrorCode
 from dmm_api.logging_config import set_caller
 
 
@@ -91,10 +92,7 @@ async def require_valid_token(
     """
     # Require `Authorization: Bearer <token>`.
     if credentials is None or credentials.scheme.lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing bearer token",
-        )
+        raise ApiError(ErrorCode.TOKEN_MISSING, "Missing bearer token")
 
     try:
         # Verify token signature and issuer using the provider public keys.
@@ -110,16 +108,13 @@ async def require_valid_token(
         )
     except JWTError as exc:
         logger.warning("JWT validation failed: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token",
-        ) from exc
+        raise ApiError(ErrorCode.TOKEN_INVALID, "Invalid token") from exc
     except httpx.HTTPError as exc:
         # Infrastructure/network issue while retrieving verification keys. The
         # exception handler logs `exc`, which can name the login server's host.
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Could not fetch JWKS",
+        raise ApiError(
+            ErrorCode.TOKEN_KEYS_UNAVAILABLE,
+            "The keys that validate tokens could not be fetched.",
         ) from exc
 
     set_caller(payload.get("sub"), payload.get("azp"))
@@ -166,9 +161,14 @@ async def require_app_scope(
     audiences = aud if isinstance(aud, list) else [aud] if aud else []
 
     if OIDC_CLIENT_ID not in audiences:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Token missing required audience: {OIDC_CLIENT_ID}",
+        logger.warning(
+            "Token lacks this service's audience",
+            required=OIDC_CLIENT_ID,
+            held=audiences,
+        )
+        raise ApiError(
+            ErrorCode.TOKEN_AUDIENCE_MISSING,
+            "The token's audience does not include this service.",
         )
 
     return token_payload
@@ -187,9 +187,9 @@ def require_roles(*roles: str):
         held = (token_payload.get("realm_access") or {}).get("roles") or []
         if not set(roles) & set(held):
             logger.warning("Caller lacks a required role", required=roles, held=held)
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"This operation needs one of the roles: {', '.join(roles)}",
+            raise ApiError(
+                ErrorCode.ROLE_MISSING,
+                f"This operation needs one of the roles: {', '.join(roles)}",
             )
         return token_payload
 

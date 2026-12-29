@@ -480,10 +480,6 @@ def client():
             )
         raise HTTPException(status_code=status_code, detail="failed")
 
-    @router.get("/test-logging/dict")
-    async def fail_with_dict():
-        raise HTTPException(status_code=409, detail={"code": 409, "error": "conflict"})
-
     @router.get("/test-logging/crash")
     async def crash():
         raise RuntimeError("boom")
@@ -517,15 +513,7 @@ def test_an_error_body_carries_the_correlation_id(client):
     response = client.get(
         "/test-logging/fail/404", headers={"x-tracking-correlation": "id-1"}
     )
-    assert response.json() == {"code": 404, "error": "failed", "correlationId": "id-1"}
-    response = client.get(
-        "/test-logging/dict", headers={"x-tracking-correlation": "id-2"}
-    )
-    assert response.json() == {
-        "code": 409,
-        "error": "conflict",
-        "correlationId": "id-2",
-    }
+    assert response.json()["correlationId"] == "id-1"
 
 
 def test_an_unhandled_exception_gives_a_json_500(client):
@@ -535,7 +523,10 @@ def test_an_unhandled_exception_gives_a_json_500(client):
         )
     assert response.status_code == 500
     assert response.json() == {
-        "code": 500,
+        "source": "data-model-management",
+        "code": "INTERNAL_ERROR",
+        "visibility": "system",
+        "message": "Internal server error",
         "error": "Internal server error",
         "correlationId": "id-3",
     }

@@ -17,6 +17,24 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ### Changed
 
+- Every error answers in the DataGEMS common error format, with `source`, `code`, `visibility`, `message` and `correlationId`, and `context` and `causes` when there are any.
+  `code` is a stable name such as `DATASET_NOT_FOUND`, where it repeated the HTTP status as a number: a client that reads it as a number reads the status of the response instead.
+  `error` and `details` stay, with the same content as `message` and `context`.
+  "Status & Error Codes" in the documentation lists every code, and the OpenAPI document describes the body.
+  No environment variable changes.
+- Errors that the framework made in a body of its own have the common format too.
+  A `422` keeps `detail` beside it, and lists the same fields in `context.errors`; the `404` for an unknown path, the `405` and the `401` for a missing token no longer have `detail`.
+  The `503` of `GET /api/v1/health/ready` keeps `status`, `version` and `checks`.
+  No environment variable changes.
+- An error of MoMa on a `/dataset/*` endpoint is passed on in `causes`, so a client sees why MoMa refused an update.
+  `details` no longer has `request_error_type`.
+  `GET /dataset/search` answers `502` when MoMa answers `404`, where it answered `404`.
+  No environment variable changes.
+- `POST /polyglot/query` no longer passes on the status MoMa answers with when it looks up a file or connection: a refusal gives `424` and a failure `502`, as on the discovery endpoints.
+  An unknown file or connection still gives `404`.
+  No environment variable changes.
+- `GET /aplog/search` lists the operators it accepts in `context.allowed_values` when it refuses one, where they were in `allowed_values`.
+  No environment variable changes.
 - `POST /aplog/store` and `DELETE /aplog/delete/{ap_id}` need one of the realm roles `dg_dataset-uploader`, `dg_system` and `dg_admin` in the token's `realm_access.roles`, and answer `403` without.
   Until now any token with this service in its audience was enough.
   The AP logs the service stores itself, after a query or a discovery call, need no role.
@@ -69,6 +87,13 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   No environment variable changes.
 - `GET /aplog/search` with `datasetId` or `fileObjectId` finds the APs that read or write that dataset or file, where it answered `404` for every ID.
   Those searches, and the one by `operator`, and `GET /aplog/get/{ap_id}` return each operator's inputs, with their datasets and database connections, which were left out.
+  No environment variable changes.
+- Error messages no longer name the databases behind the service, its folders, its database queries or the text of an exception; the logs keep them.
+  No environment variable changes.
+- `POST /aplog/store` answers `500` when the AP log cannot be reached or written, where it answered `400` with the failed database query.
+  No environment variable changes.
+- An uploaded AP that does not match the schema answers `400` with the wrong fields in `context.errors` on `/cross-dataset-discovery/search`, `/query-disambiguation` and `/dataset-linking/register`, where it answered `500`.
+  `PUT /dataset/load` without `archivedAt` answers `400`, where it answered `500`.
   No environment variable changes.
 
 ## [0.5.0] - 2026-12-16
