@@ -3430,14 +3430,19 @@ async def search_APs(
         datasetId=datasetId,
         fileObjectId=fileObjectId,
     )
+    full_graphs = any([operator, datasetId, fileObjectId])
     txId = grafeo_begin()
-    rows = _run_grafeo_query_in_tx(txId, gql_query)
+    try:
+        rows = _run_grafeo_query_in_tx(txId, gql_query)
+        if full_graphs:
+            ## Get the full AP logs in bulk
+            ap_ids = [row["ap"]["id"] for row in rows[:limit]]
+            graphs = get_full_aplogs(ap_ids, txId)
+    finally:
+        grafeo_rollback(txId)
     total = len(rows)
     nb = 0
-    if any([operator, datasetId, fileObjectId]):
-        ## Get the full AP logs in bulk
-        ap_ids = [row["ap"]["id"] for row in rows[:limit]]
-        graphs = get_full_aplogs(ap_ids, txId)
+    if full_graphs:
         response = [graphs[i] for i in ap_ids]
 
     else:
@@ -3470,8 +3475,6 @@ async def search_APs(
             )
             ap_graph = {"ap": {"nodes": nodes, "edges": edges}}
             response.append(ap_graph)
-    if txId is not None:
-        grafeo_rollback(txId)
     if len(response) == 0:
         raise HTTPException(
             status_code=404, detail="No AP logs found with the input parameters."

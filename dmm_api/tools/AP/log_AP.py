@@ -218,40 +218,10 @@ def Grafeo_to_AP(raw_data: dict) -> dict:
     return {"ap": {"nodes": nodes_list, "edges": edges_list}}
 
 
-def grafeo_begin():
-    resp = requests.post(
-        f"{GRAFEO_URL}/transaction/start",
-        headers=GRAFEO_HEADERS,
-    )
-    if resp.status_code == 404:
-        # Some Grafeo deployments expose only /cypher and not transaction APIs.
-        logger.warning(
-            "Grafeo transaction API not available; falling back to /cypher mode"
-        )
-        return None
-    resp.raise_for_status()
-    payload = resp.json()
-    return payload.get("txId")
-
-
-def grafeo_execute(txId, query):
-    if txId is None:
-        resp = requests.post(
-            f"{GRAFEO_URL}/cypher",
-            json={"query": query},
-            headers=GRAFEO_HEADERS,
-        )
-        try:
-            resp.raise_for_status()
-        except requests.HTTPError as e:
-            raise requests.HTTPError(f"{e}. Grafeo response: {resp.text}") from e
-        return resp.json()
-
-    resp = requests.post(
-        f"{GRAFEO_URL}/transaction/{txId}/execute",
-        json={"query": query},
-        headers=GRAFEO_HEADERS,
-    )
+def _grafeo_post(path: str, txId: str | None = None, body: dict | None = None) -> dict:
+    """Call Grafeo, which takes the transaction, if any, in a header."""
+    headers = GRAFEO_HEADERS | ({"X-Session-Id": txId} if txId else {})
+    resp = requests.post(f"{GRAFEO_URL}{path}", json=body or {}, headers=headers)
     try:
         resp.raise_for_status()
     except requests.HTTPError as e:
@@ -259,23 +229,27 @@ def grafeo_execute(txId, query):
     return resp.json()
 
 
-def grafeo_commit(txId):
-    if txId is None:
-        return
-    resp = requests.post(
-        f"{GRAFEO_URL}/transaction/{txId}/commit",
-        headers=GRAFEO_HEADERS,
-    )
-    resp.raise_for_status()
+def grafeo_begin() -> str:
+    return _grafeo_post("/tx/begin")["session_id"]
 
 
-def grafeo_rollback(txId):
-    if txId is None:
-        return
-    requests.post(
-        f"{GRAFEO_URL}/transaction/{txId}/rollback",
-        headers=GRAFEO_HEADERS,
-    )
+def grafeo_execute(txId: str | None, query: str) -> dict:
+    """Run a query in the transaction, or on its own when txId is None."""
+    path = "/cypher" if txId is None else "/tx/query"
+    return _grafeo_post(path, txId, {"query": query})
+
+
+def grafeo_commit(txId: str) -> None:
+    _grafeo_post("/tx/commit", txId)
+
+
+def grafeo_rollback(txId: str) -> None:
+    """Roll back, logging a failure rather than raising it: callers roll back
+    while handling another error, which this one would hide."""
+    try:
+        _grafeo_post("/tx/rollback", txId)
+    except requests.RequestException as e:
+        logger.warning("Grafeo rollback failed", error=str(e))
 
 
 def store_AP_in_grafeo(ap: APRequest):
@@ -296,7 +270,6 @@ def store_AP_in_grafeo(ap: APRequest):
                 ) from e
             rows = response.get("rows", [])
             if rows:
-                grafeo_rollback(txId)
                 raise ValueError(
                     f"AP already exist: Node {node} with uuid {content['id']} already exists in Grafeo. Rolling back transaction."
                 )

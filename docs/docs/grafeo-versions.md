@@ -79,9 +79,9 @@ Tested before, on dev, on two test instances restored from the backup of
 - **Replies.** Replies to `POST /cypher` add `execution_time_ms` and
   `rows_scanned`.
 - **Transactions.** Grafeo's `/tx` API hides, rolls back and commits writes
-  on both versions. `/transaction/start`, which the service calls, answers
-  404 on both, so the service sends each write as its own `POST /cypher`,
-  without a transaction, on 0.6.3 as on 0.5.44.
+  on both versions. `/transaction/start`, which the service called up to
+  v0.5.0, answers 404 on both, so those versions send each write as its own
+  `POST /cypher`, without a transaction. Later versions use `/tx`.
 - **Unchanged on dev's data:** every node and relationship with its
   properties, label and relationship type counts, `ORDER BY`, every service
   read the upgrade check runs, the service's writes, and all of these after a

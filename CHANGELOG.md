@@ -56,6 +56,9 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - `GET /dataset/get/{dataset_id}?format=croissant` answers `502` when the dataset's metadata in MoMa has no Dataset node, where it answered `500`.
   The `404` for an unknown dataset reads `Dataset with ID {id} not found`, and the success message `Dataset with ID {id} retrieved successfully`: neither names the graph database any more.
   No environment variable changes (#123).
+- Storing an AP log, or a user's link to a dataset, writes all of it or nothing: the writes go to Grafeo in one transaction, where each was sent on its own and a failure left the earlier ones behind.
+  Grafeo must serve its `/tx` API, as 0.5.44 and 0.6.3 do; without it, the AP log routes fail instead of writing without a transaction.
+  No environment variable changes.
 
 ## [0.5.0] - 2026-12-16
 
