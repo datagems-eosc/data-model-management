@@ -63,6 +63,9 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   What another AP uses is kept, and so are users, datasets, files and database connections.
   An unknown AP answers `404`.
   No environment variable changes.
+- `GET /aplog/search` with `datasetId` or `fileObjectId` finds the APs that read or write that dataset or file, where it answered `404` for every ID.
+  Those searches, and the one by `operator`, and `GET /aplog/get/{ap_id}` return each operator's inputs, with their datasets and database connections, which were left out.
+  No environment variable changes.
 
 ## [0.5.0] - 2026-12-16
 

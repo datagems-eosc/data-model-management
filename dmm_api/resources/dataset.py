@@ -3336,14 +3336,16 @@ def get_full_aplogs(ap_ids: List[str], txId) -> Dict[str, dict]:
         return {}
     ids = "[" + ", ".join(f'"{escape_cypher_string(i)}"' for i in ap_ids) + "]"
     anchor = f"WHERE ap.id IN {ids}"
+    # An input points to its operator, an output away from it, so these are
+    # matched in both directions.
     queries = [
         f"MATCH (n:User)-[r:request]->(t:Task)-[:is_accomplished_by]->(ap:Analytical_Pattern) {anchor} RETURN ap.id AS apId, n, r",
         f"MATCH (u:User)-[:request]->(n:Task)-[r:is_accomplished_by]->(ap:Analytical_Pattern) {anchor} RETURN ap.id AS apId, n, r",
         f"MATCH (ap:Analytical_Pattern)-[r:consist_of]->(n) {anchor} RETURN ap.id AS apId, n, r",
-        f"MATCH (ap:Analytical_Pattern)-[:consist_of]->(op)-[r:input|output]->(n) {anchor} RETURN ap.id AS apId, n, r",
+        f"MATCH (ap:Analytical_Pattern)-[:consist_of]->(op)-[r:input|output]-(n) {anchor} RETURN ap.id AS apId, n, r",
         f"MATCH (ap:Analytical_Pattern)-[:consist_of]->(op)-[r:follows]-(n) {anchor} RETURN ap.id AS apId, n, r",
-        f"MATCH (ap:Analytical_Pattern)-[:consist_of]->(op)-[:input|output]->(x)<-[r:distribution]-(n) {anchor} RETURN ap.id AS apId, n, r",
-        f"MATCH (ap:Analytical_Pattern)-[:consist_of]->(op)-[:input|output]->(x)-[r:contained_in]->(n) {anchor} RETURN ap.id AS apId, n, r",
+        f"MATCH (ap:Analytical_Pattern)-[:consist_of]->(op)-[:input|output]-(x)<-[r:distribution]-(n) {anchor} RETURN ap.id AS apId, n, r",
+        f"MATCH (ap:Analytical_Pattern)-[:consist_of]->(op)-[:input|output]-(x)-[r:contained_in]->(n) {anchor} RETURN ap.id AS apId, n, r",
     ]
     ap_nodes_q = f"MATCH (ap:Analytical_Pattern) {anchor} RETURN ap.id AS apId, ap AS n"
 
@@ -3545,7 +3547,7 @@ def get_aps(
     if fileObjectId:
         ## A FileObject is an input or an output of an Operator
         extended_query.append(f"""
-            MATCH (ap)-[:consist_of]->()-[:input|output]->(fo:FileObject)
+            MATCH (ap)-[:consist_of]->()-[:input|output]-(fo:cr__FileObject)
             WHERE fo.id IN {_cypher_strings(fileObjectId)}
         """)
 
@@ -3555,11 +3557,11 @@ def get_aps(
             MATCH (ap)-[:consist_of]->(op:Operator)
             WHERE
                 EXISTS {{
-                    MATCH (op)-[:input|output]->(ds:Dataset)
+                    MATCH (op)-[:input|output]-(ds:sc__Dataset)
                     WHERE ds.id IN {_cypher_strings(datasetId)}
                 }}
                 OR EXISTS {{
-                    MATCH (op)-[:input|output]->(fo:FileObject)<-[:distribution]-(ds:Dataset)
+                    MATCH (op)-[:input|output]-(fo:cr__FileObject)<-[:distribution]-(ds:sc__Dataset)
                     WHERE ds.id IN {_cypher_strings(datasetId)}
                 }}
         """)

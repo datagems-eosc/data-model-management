@@ -191,7 +191,8 @@ def Grafeo_to_AP(raw_data: dict) -> dict:
         source_internal = edge.get("_source")
         target_internal = edge.get("_target")
         rel_type = edge.get("_type").replace("__", ":") if edge.get("_type") else None
-        if not (source_internal and target_internal and rel_type):
+        # Grafeo's internal IDs start at 0.
+        if source_internal is None or target_internal is None or not rel_type:
             continue
 
         from_id = internal_to_user_id.get(source_internal)
