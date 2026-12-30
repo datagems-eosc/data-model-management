@@ -100,6 +100,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   Those searches, and the one by `operator`, and `GET /aplog/get/{ap_id}` return each operator's inputs, with their datasets and database connections, which were left out.
   No environment variable changes.
 - Error messages no longer name the databases behind the service, its folders, its database queries or the text of an exception; the logs keep them.
+  One still names DuckDB: the refusal of a SQL operator whose `name` does not start with it, since the caller writes that name.
   No environment variable changes.
 - `POST /aplog/store` answers `500` when the AP log cannot be reached or written, where it answered `400` with the failed database query.
   No environment variable changes.
