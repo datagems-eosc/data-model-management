@@ -82,6 +82,21 @@ def test_ready_when_grafeo_answers(client, monkeypatch):
     assert call["timeout"] == httpx.Timeout(4.0)
 
 
+def _not_ready(response, check):
+    """The 503 body: the checks, and the fields every error has."""
+    return {
+        "status": "unavailable",
+        "version": APP_VERSION,
+        "checks": {"grafeo": check},
+        "source": "data-model-management",
+        "code": "SERVICE_NOT_READY",
+        "visibility": "system",
+        "message": "The service cannot serve data.",
+        "error": "The service cannot serve data.",
+        "correlationId": response.headers["x-tracking-correlation"],
+    }
+
+
 @pytest.mark.parametrize(
     "failure",
     [
@@ -96,11 +111,7 @@ def test_not_ready_when_grafeo_does_not_answer(client, monkeypatch, failure):
     response = client.get(READY)
 
     assert response.status_code == 503
-    assert response.json() == {
-        "status": "unavailable",
-        "version": APP_VERSION,
-        "checks": {"grafeo": "unreachable"},
-    }
+    assert response.json() == _not_ready(response, "unreachable")
 
 
 @pytest.mark.parametrize("status_code", [401, 500])
@@ -112,11 +123,7 @@ def test_not_ready_when_grafeo_refuses_and_its_error_stays_out(
     response = client.get(READY)
 
     assert response.status_code == 503
-    assert response.json() == {
-        "status": "unavailable",
-        "version": APP_VERSION,
-        "checks": {"grafeo": "error"},
-    }
+    assert response.json() == _not_ready(response, "error")
 
 
 def test_both_routes_are_in_the_openapi_document(client):

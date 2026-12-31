@@ -8,11 +8,11 @@ memory, which the same limit bounds.
 
 import os
 
-from fastapi import HTTPException, UploadFile, status
+from fastapi import UploadFile
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from dmm_api.logging_config import get_correlation_id
+from dmm_api.errors import ApiError, ErrorCode
 
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "64"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
@@ -36,9 +36,9 @@ async def read_upload(file: UploadFile) -> bytes:
         # front, as the unit tests do, or if the two checks are ever given
         # different limits.
         if size > MAX_UPLOAD_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"File too large: the limit is {MAX_UPLOAD_MB} MB.",
+            raise ApiError(
+                ErrorCode.PAYLOAD_TOO_LARGE,
+                f"File too large: the limit is {MAX_UPLOAD_MB} MB.",
             )
         chunks.append(chunk)
     return b"".join(chunks)
@@ -59,17 +59,14 @@ class BodyLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        error = f"Request too large: the limit is {MAX_UPLOAD_MB} MB."
+        error = ApiError(
+            ErrorCode.PAYLOAD_TOO_LARGE,
+            f"Request too large: the limit is {MAX_UPLOAD_MB} MB.",
+        )
         length = dict(scope["headers"]).get(b"content-length")
         if length is not None and int(length) > MAX_UPLOAD_BYTES:
-            response = JSONResponse(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                content={
-                    "code": status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    "error": error,
-                    "correlationId": get_correlation_id(),
-                },
-            )
+            # Raised here, outside the app's routing, no handler would see it.
+            response = JSONResponse(status_code=error.status_code, content=error.body())
             await response(scope, receive, send)
             return
 
@@ -81,10 +78,7 @@ class BodyLimitMiddleware:
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > MAX_UPLOAD_BYTES:
-                    raise HTTPException(
-                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                        detail=error,
-                    )
+                    raise error
             return message
 
         await self.app(scope, counting_receive, send)

@@ -1,13 +1,9 @@
-import re
 import networkx as nx
-from fastapi import HTTPException, status
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional, Set, Tuple
 import uuid
 
-import structlog
-
-logger = structlog.get_logger(__name__)
+from dmm_api.errors import ApiError, ErrorCode
 
 
 class Node(BaseModel):
@@ -32,9 +28,6 @@ class APRequest(BaseModel):
     # graph: Dict[str, Any] = {}
 
 
-# TODO: ErrorEnvelope
-
-
 # check if a string is a valid UUID and version 4
 def is_valid_uuid(value):
     try:
@@ -42,6 +35,11 @@ def is_valid_uuid(value):
         return True
     except ValueError:
         return False
+
+
+def is_operator(labels: List[str]) -> bool:
+    """Whether a node with these labels is a step of an AP."""
+    return any(label == "Operator" or label.endswith("_Operator") for label in labels)
 
 
 def json_to_graph(query_data: APRequest) -> nx.DiGraph | nx.MultiDiGraph:
@@ -67,157 +65,10 @@ def json_to_graph(query_data: APRequest) -> nx.DiGraph | nx.MultiDiGraph:
     return G
 
 
-def extract_query_from_AP(
-    ap_payload: APRequest,
-    expected_ap_process: Optional[str] = None,
-    expected_operator_command: Optional[str] = None,
-) -> Dict[str, Any]:
-    try:
-        G = json_to_graph(ap_payload)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to parse the Analytical Pattern: {str(e)}",
-        )
-
-    AP_nodes, operator_nodes, dataset_nodes, user_nodes = [], [], [], []
-    for node_id, attributes in G.nodes(data=True):
-        labels = attributes.get("labels", [])
-        if "Analytical_Pattern" in labels:
-            AP_nodes.append(node_id)
-        elif "SQL_Operator" in labels:
-            operator_nodes.append(node_id)
-        elif "sc:Dataset" in labels:
-            dataset_nodes.append(node_id)
-        elif "User" in labels:
-            user_nodes.append(node_id)
-
-    if len(AP_nodes) != 1:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The Analytical Pattern must contain exactly one 'Analytical_Pattern' node.",
-        )
-
-    if len(operator_nodes) < 1:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The Analytical Pattern must contain at least one 'SQL_Operator' node.",
-        )
-
-    if len(dataset_nodes) < 1:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The Analytical Pattern must contain at least one 'Dataset' node.",
-        )
-
-    if len(user_nodes) != 1:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The Analytical Pattern must contain exactly one 'User' node.",
-        )
-
-    operator_id = operator_nodes[0]
-    operator_properties = G.nodes[operator_id].get("properties", {})
-    operator_process = operator_properties.get("command")
-
-    if expected_operator_command and operator_process != expected_operator_command:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Expected Operator 'command'='{expected_operator_command}', but found '{operator_process}'. Operator node ID: '{operator_id}', properties: {operator_properties}",
-        )
-
-    AP_id = AP_nodes[0]
-    AP_properties = G.nodes[AP_id].get("properties", {})
-    AP_process = AP_properties.get("Process")
-
-    if expected_ap_process and AP_process != expected_ap_process:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Expected Analytical Pattern 'Process'='{expected_ap_process}', but found '{AP_process}'. AP node ID: '{AP_id}', properties: {AP_properties}",
-        )
-
-    query_info: Dict[str, Any] = {}
-    raw_query = operator_properties.get("query")
-    query_info["query"] = raw_query
-    query_info["software"] = operator_properties.get("name").split(" ")[0]
-
-    logger.debug("Extracted query info", query_info=query_info)
-
-    if query_info["software"] not in ["DuckDB", "Ontop"]:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported software: {query_info['software']}. Supported software are 'DuckDB' and 'Ontop'.",
-        )
-
-    # TODO: change code to work with new AP structure
-    parameters = operator_properties.get("Parameters", {}) or {}
-    args_map: Dict[str, Any] = {}
-    for k, v in parameters.items():
-        if k.startswith("arg"):
-            args_map[k] = v
-
-    resolved_args: Dict[str, Any] = {}
-    for name, value in args_map.items():
-        resolved = value
-        try:
-            if isinstance(value, str) and value in G.nodes:
-                props = G.nodes[value].get("properties", {}) or {}
-                resolved = props.get("contentUrl") or resolved
-        except Exception:
-            resolved = value
-        resolved_args[name] = resolved
-
-    filled_query = raw_query or ""
-    for name, value in resolved_args.items():
-        filled_query = re.sub(
-            r"\{\{\s*" + re.escape(name) + r"\s*\}\}", str(value), filled_query
-        )
-        filled_query = re.sub(
-            r"\{\s*" + re.escape(name) + r"\s*\}", str(value), filled_query
-        )
-
-    query_info["args"] = args_map
-    query_info["query_filled"] = filled_query
-
-    return query_info
-
-
-def extract_dataset_id_from_AP(
-    ap_payload: APRequest,
-) -> str:
-    try:
-        G = json_to_graph(ap_payload)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to parse the Analytical Pattern: {str(e)}",
-        )
-    dataset_nodes = []
-    dataset_label = "sc:Dataset"
-    for node_id, attributes in G.nodes(data=True):
-        if dataset_label in attributes.get("labels", []):
-            dataset_nodes.append(node_id)
-
-    if len(dataset_nodes) != 1:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"The Analytical Pattern must contain exactly one '{dataset_label}' node.",
-        )
-
-    dataset_id = dataset_nodes[0]
-    return dataset_id
-
-
 def extract_user_id_from_ap(
     ap_payload: APRequest,
 ) -> str:
-    try:
-        G = json_to_graph(ap_payload)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to parse the Analytical Pattern: {str(e)}",
-        )
+    G = json_to_graph(ap_payload)
     user_nodes = []
     user_label = "User"
     for node_id, attributes in G.nodes(data=True):
@@ -225,9 +76,9 @@ def extract_user_id_from_ap(
             user_nodes.append(node_id)
 
     if len(user_nodes) != 1:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"The Analytical Pattern must contain exactly one '{user_label}' node.",
+        raise ApiError(
+            ErrorCode.INVALID_AP,
+            f"The Analytical Pattern must contain exactly one '{user_label}' node.",
         )
 
     user_id = user_nodes[0]

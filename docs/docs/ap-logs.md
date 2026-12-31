@@ -18,6 +18,24 @@ cd tests
 - [2) Search an AP](#2-search-an-ap)
 - [3) Store an AP](#3-store-an-ap)
 - [4) Delete an AP](#4-delete-an-ap)
+
+## Outcome of a run
+
+The API stores an AP each time it runs one: a query, a discovery, a query disambiguation or a recommendation, whether it succeeds or fails.
+A request it refuses before running anything is not stored, and neither is an AP whose ID is already in the log.
+
+The stored AP says what became of the run, in the `properties` of its nodes:
+
+| Node | Property | Content |
+| - | - | - |
+| Task | `status` | `succeeded` or `failed` |
+| Operator | `status` | `succeeded`, `failed`, or `skipped` when an earlier operator failed |
+| Operator that failed | `error` | Its [error object](error-codes.md#runs-that-do-not-complete), with its `statusCode` and `causes`, as JSON text |
+
+The API sets these itself, in place of any the caller sent.
+An operator without a `status` was not part of the run.
+An AP whose Task has no `status` was stored before v0.6, when only runs that succeeded were stored, or with `POST /aplog/store`, which keeps the AP as sent.
+
 ## 1) Get an AP
 
 You can retrieve an AP that are stored in Grafeo by its id.
@@ -87,6 +105,7 @@ The API returns:
 You can retrieve Analytical Pattern (AP) logs stored in Grafeo.
 All parameters are optional.
 The endpoint supports **two retrieval modes** depending on the filters used.
+Both return failed runs too: read the Task's [`status`](#outcome-of-a-run) to tell them apart.
 
 ### Shallow AP Log (default)
 
@@ -256,6 +275,8 @@ The API returns:
 
 This endpoint is only used for tests. The AP logs should be stored after they are executed. The endpoint allows to store an AP in the database Grafeo.
 
+It needs one of [these roles](security.md#authorization).
+
 ```bash
 curl -X 'POST' \
   'https://datagems-dev.scayle.es/dmm/api/v1/aplog/store' \
@@ -274,18 +295,16 @@ When the AP is successfully loaded in Grafeo, the API returns :
 }
 ```
 
-When the AP already exist in Grafeo, the API returns :
-```json
-{
-    {
-    "detail": "AP with id fe00ff20-07fe-4cb9-ac99-16a161d95280 already exists in Grafeo."
-}
-}
-```
+When the AP, its task or one of its operators is already stored, the API returns `400` with the code [`AP_ALREADY_STORED`](error-codes.md#error-codes).
 
 ## 4) Delete an AP
 
-The endpoint allows to delete an AP in the database Grafeo.
+The endpoint deletes the AP, its tasks, its operators and their `ResultType` outputs, with their relationships.
+A task, operator or result that another AP uses is kept.
+Everything else the AP refers to is kept: users, datasets, files (its output files included) and database connections.
+Either all of it is deleted or nothing is.
+An unknown AP returns `404`.
+The endpoint needs one of [these roles](security.md#authorization).
 
 ```bash
 curl -X 'DELETE' \

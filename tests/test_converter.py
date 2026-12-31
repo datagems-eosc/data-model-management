@@ -22,12 +22,16 @@ def test_convert_answers_410_to_an_old_client_without_a_token():
     )
 
     assert response.status_code == 410
+    message = (
+        "POST /convert is deprecated since v0.3.1 and no longer converts. "
+        "Use GET /api/v1/dataset/get/{dataset_id}?format=croissant."
+    )
     assert response.json() == {
-        "code": 410,
-        "error": (
-            "POST /convert is deprecated since v0.3.1 and no longer converts. "
-            "Use GET /api/v1/dataset/get/{dataset_id}?format=croissant."
-        ),
+        "source": "data-model-management",
+        "code": "ENDPOINT_GONE",
+        "visibility": "system",
+        "message": message,
+        "error": message,
         "correlationId": response.headers["x-tracking-correlation"],
     }
 

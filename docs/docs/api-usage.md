@@ -11,11 +11,9 @@ cd tests
 
 > Prerequisite: all steps below require a valid access token. Complete [0) Access Token Setup](#auth-test-bearer-token-required) before running any command.
 
-> Request bodies, uploaded files (`-F "file=@..."`) included, are limited to 64 MB, or `MAX_UPLOAD_MB` where the deployment sets it. A larger request gets a `413` response; when it declares its size, the service answers without reading its body:
+> Request bodies, uploaded files (`-F "file=@..."`) included, are limited to 64 MB, or `MAX_UPLOAD_MB` where the deployment sets it. A larger request gets a `413` response; when it declares its size, the service answers without reading its body.
 >
-> ```json
-> {"code": 413, "error": "Request too large: the limit is 64 MB.", "correlationId": "5b1e0c9a-3f4d-4e2b-9a71-0c2d8e6f1a33"}
-> ```
+> [Status & Error Codes](error-codes.md) describes the body of this and every other error.
 
 ## Table of Contents
 
@@ -1427,7 +1425,9 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/in-dataset-di
 ```
 Example payload file: [tests/in-dataset/request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/in-dataset/request.json) (command path when running from `tests`: `in-dataset/request.json`).
 
-This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, and store the AP log. The API returns:
+This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, runs the SQL query it answers with, and store the AP log.
+When the discovery succeeds and its query fails, the API returns a `424` that [still gives the generated SQL](error-codes.md#runs-that-do-not-complete).
+When both succeed, it returns:
 ```json
 {
     "code": 200,
@@ -1512,7 +1512,9 @@ curl -X POST --location "https://datagems-dev.scayle.es/dmm/api/v1/in-dataset-di
 ```
 Example payload file: [tests/in-dataset/request.json](https://github.com/datagems-eosc/data-model-management/blob/main/tests/in-dataset/request.json) (command path when running from `tests`: `in-dataset/request.json`).
 
-This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, and store the AP log. The API returns:
+This endpoint forwards the JSON file to the `in-dataset-discovery/search` endpoint, runs the SQL query it answers with, and store the AP log.
+When the discovery succeeds and its query fails, the API returns a `424` that [still gives the generated SQL](error-codes.md#runs-that-do-not-complete).
+When both succeed, it returns:
 ```json
 {
     "code": 200,

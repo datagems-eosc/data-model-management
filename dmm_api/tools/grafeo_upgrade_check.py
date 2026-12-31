@@ -984,18 +984,23 @@ class Run:
             results,
             "Grafeo's /tx API hides, rolls back and commits writes",
         )
-        # The service starts its transactions elsewhere, and falls back to
-        # /cypher, without one, when that answers 404.
-        statuses = {
-            i.name: i.post("/transaction/start", {}).status_code for i in self.both
-        }
-        same = statuses["old"] == statuses["new"]
-        mode = "without transactions" if statuses["new"] == 404 else "in transactions"
-        yield Check(
+        service = {}
+        for instance in self.both:
+            self.binding.use(instance)
+            node = prefix + "service-tx"
+            tx_id = self.log_AP.grafeo_begin()
+            self.log_AP.grafeo_execute(tx_id, f'CREATE (:UpgradeTest {{id: "{node}"}})')
+            hidden = instance.rows(count.format(node))[0][0] == 0
+            self.log_AP.grafeo_rollback(tx_id)
+            gone = instance.rows(count.format(node))[0][0] == 0
+            service[instance.name] = (
+                hidden and gone,
+                f"uncommitted write hidden: {hidden}, gone after rollback: {gone}",
+            )
+        yield self._expectation(
             "transactions/service",
-            same,
-            f"/transaction/start answers {statuses['old']} on old and "
-            f"{statuses['new']} on new: the service would write {mode} on new",
+            service,
+            "The service's own transactions hide and roll back writes",
         )
 
     # Check 5

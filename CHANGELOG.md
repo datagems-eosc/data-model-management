@@ -17,6 +17,39 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 
 ### Changed
 
+- In-dataset discovery answers `424` with the code `AP_EXECUTION_FAILED` when it writes a query that then fails, where it answered `200` with `code: 207` and the reason in `content.query_error`.
+  The reason is in `causes`, and the generated SQL in the response of the first step, in `context.execution.nodes`.
+  A discovery that answers without a query gives `502`.
+  "Status & Error Codes" in the documentation shows the body.
+  No environment variable changes (#126).
+- The errors of a query, a discovery, a query disambiguation or a recommendation give the outcome of every step of the AP in `context.execution`: `succeeded`, `failed` or `skipped`, with the response or the error of each.
+  No environment variable changes (#126).
+- The AP log records the runs that fail too, where it held only those that succeeded.
+  The AP's Task has a `status`, `succeeded` or `failed`, and so has each operator, with the `error` on the one that failed.
+  `GET /aplog/search` returns failed runs with the others: a client that wants only those that succeeded reads the Task's `status`, which an AP stored earlier does not have.
+  No environment variable changes (#126).
+- Every error answers in the DataGEMS common error format, with `source`, `code`, `visibility`, `message` and `correlationId`, and `context` and `causes` when there are any.
+  `code` is a stable name such as `DATASET_NOT_FOUND`, where it repeated the HTTP status as a number: a client that reads it as a number reads the status of the response instead.
+  `error` and `details` stay, with the same content as `message` and `context`.
+  "Status & Error Codes" in the documentation lists every code, and the OpenAPI document describes the body.
+  No environment variable changes (#126).
+- Errors that the framework made in a body of its own have the common format too.
+  A `422` keeps `detail` beside it, and lists the same fields in `context.errors`; the `404` for an unknown path, the `405` and the `401` for a missing token no longer have `detail`.
+  The `503` of `GET /api/v1/health/ready` keeps `status`, `version` and `checks`.
+  No environment variable changes (#126).
+- An error of MoMa on a `/dataset/*` endpoint is passed on in `causes`, so a client sees why MoMa refused an update.
+  `details` no longer has `request_error_type`.
+  `GET /dataset/search` answers `502` when MoMa answers `404`, where it answered `404`.
+  No environment variable changes (#126).
+- `POST /polyglot/query` no longer passes on the status MoMa answers with when it looks up a file or connection: a refusal gives `424` and a failure `502`, as on the discovery endpoints.
+  An unknown file or connection still gives `404`.
+  No environment variable changes (#126).
+- `GET /aplog/search` lists the operators it accepts in `context.allowed_values` when it refuses one, where they were in `allowed_values`.
+  No environment variable changes (#126).
+- `POST /aplog/store` and `DELETE /aplog/delete/{ap_id}` need one of the realm roles `dg_dataset-uploader`, `dg_system` and `dg_admin` in the token's `realm_access.roles`, and answer `403` without.
+  Until now any token with this service in its audience was enough.
+  The AP logs the service stores itself, after a query or a discovery call, need no role.
+  No environment variable changes (#126).
 - `GET /dataset/search` refuses with `422` a `status` other than `ready`, `loaded` or `staged`, and a `direction` other than `1` or `-1`.
   Until now it passed any `status` on to MoMa and took `direction=0` as ascending.
   A client sending `direction=0` sends `1` instead, and one sending another `status` leaves it out.
@@ -45,7 +78,7 @@ entry: "Changelog" in `CONTRIBUTING.md`.
   with the argument, the FileObject's ID and its name, such as `The file of
   argument arg1, FileObject <id> (data.csv), does not exist.`, where it
   answered `500`. In-dataset discovery reports the same reason in
-  `content.query_error`. The file's path is only logged (#121).
+  `causes`. The file's path is only logged (#121).
 - `PUT /dataset/update` drops every node property sent as `null` before writing the update, where it answered `502` because the metadata store refuses `null`.
   A property sent as `null` keeps its stored value: there is no way to remove a property yet.
   An empty string (`""`) blanks a text property such as `citeAs`; a list or `status` cannot be blanked, nor most likely `datePublished`.
@@ -56,6 +89,24 @@ entry: "Changelog" in `CONTRIBUTING.md`.
 - `GET /dataset/get/{dataset_id}?format=croissant` answers `502` when the dataset's metadata in MoMa has no Dataset node, where it answered `500`.
   The `404` for an unknown dataset reads `Dataset with ID {id} not found`, and the success message `Dataset with ID {id} retrieved successfully`: neither names the graph database any more.
   No environment variable changes (#123).
+- Storing an AP log, or a user's link to a dataset, writes all of it or nothing: the writes go to Grafeo in one transaction, where each was sent on its own and a failure left the earlier ones behind.
+  Grafeo must serve its `/tx` API, as 0.5.44 and 0.6.3 do; without it, the AP log routes fail instead of writing without a transaction.
+  No environment variable changes (#126).
+- `DELETE /aplog/delete/{ap_id}` deletes the AP, its tasks, its operators and their `ResultType` outputs, where it answered `500` and deleted nothing.
+  What another AP uses is kept, and so are users, datasets, files and database connections.
+  An unknown AP answers `404`.
+  No environment variable changes (#126).
+- `GET /aplog/search` with `datasetId` or `fileObjectId` finds the APs that read or write that dataset or file, where it answered `404` for every ID.
+  Those searches, and the one by `operator`, and `GET /aplog/get/{ap_id}` return each operator's inputs, with their datasets and database connections, which were left out.
+  No environment variable changes (#126).
+- Error messages no longer name the databases behind the service, its folders, its database queries or the text of an exception; the logs keep them.
+  One still names DuckDB: the refusal of a SQL operator whose `name` does not start with it, since the caller writes that name.
+  No environment variable changes (#126).
+- `POST /aplog/store` answers `500` when the AP log cannot be reached or written, where it answered `400` with the failed database query.
+  No environment variable changes (#126).
+- An uploaded AP that does not match the schema answers `400` with the wrong fields in `context.errors` on `/cross-dataset-discovery/search`, `/query-disambiguation` and `/dataset-linking/register`, where it answered `500`.
+  `PUT /dataset/load` without `archivedAt` answers `400`, where it answered `500`, and so does in-dataset discovery for an AP without an `NLQ_Operator` or `Analytical_Pattern` node.
+  No environment variable changes (#126).
 
 ## [0.5.0] - 2026-12-16
 

@@ -1,5 +1,6 @@
 import uuid
 import copy
+from dmm_api.errors import ApiError, ErrorCode
 from dmm_api.tools.AP.parse_AP import APRequest, Edge, Node
 from datetime import datetime, timezone
 
@@ -89,24 +90,27 @@ def add_sql_operators_to_ap(ap_payload: APRequest) -> APRequest:
         }
     )
     ap_payload.nodes.append(new_dataset_node)
+    nlq_operator_id = ap_id = None
     for node in ap_payload.nodes:
         if "NLQ_Operator" in node.labels:
             nlq_operator_id = node.id
             # The edge should be changed from SQL_Operator to NLQ_Operator
         if "Analytical_Pattern" in node.labels:
             ap_id = node.id
-    if nlq_operator_id:
-        new_edge = Edge(
-            **{"from": sql_operator_id, "to": nlq_operator_id, "labels": ["follows"]}
+    if nlq_operator_id is None or ap_id is None:
+        raise ApiError(
+            ErrorCode.INVALID_AP,
+            "The Analytical Pattern must contain an 'Analytical_Pattern' and an 'NLQ_Operator' node.",
         )
-        ap_payload.edges.append(new_edge)
-        new_edge = Edge(
-            **{"from": ap_id, "to": sql_operator_id, "labels": ["consist_of"]}
-        )
-        ap_payload.edges.append(new_edge)
-        for edge in ap_payload.edges:
-            if str(edge.source) == str(nlq_operator_id) and "output" in edge.labels:
-                edge.source = sql_operator_id
+    new_edge = Edge(
+        **{"from": sql_operator_id, "to": nlq_operator_id, "labels": ["follows"]}
+    )
+    ap_payload.edges.append(new_edge)
+    new_edge = Edge(**{"from": ap_id, "to": sql_operator_id, "labels": ["consist_of"]})
+    ap_payload.edges.append(new_edge)
+    for edge in ap_payload.edges:
+        if str(edge.source) == str(nlq_operator_id) and "output" in edge.labels:
+            edge.source = sql_operator_id
 
     return ap_payload
 

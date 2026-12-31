@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import requests
 import structlog
 
-from dmm_api.tools.AP.parse_AP import APRequest, json_to_graph
+from dmm_api.tools.AP.parse_AP import APRequest, is_operator, json_to_graph
 
 logger = structlog.get_logger(__name__)
 
@@ -17,6 +17,14 @@ GRAFEO_HEADERS = {
     "Authorization": f"Bearer {GRAFEO_AUTH_TOKEN}",
     "Content-Type": "application/json",
 }
+
+
+class IncompleteAP(ValueError):
+    """An AP without the node that the AP log finds it by, or without a task."""
+
+
+class APAlreadyStored(ValueError):
+    """An AP with a node, itself included, that the AP log already holds."""
 
 
 ## The generated Grafeo queries will first check if the node id already exists, and if so, it will update the properties of the existing node instead of creating a new one.
@@ -57,17 +65,12 @@ def AP_to_Grafeo(AP_payload: APRequest) -> dict:
         (node for node in grafeo_json["nodes"] if "Task" in node["labels"]), None
     )
     operator_nodes = [
-        node
-        for node in grafeo_json["nodes"]
-        if any(
-            label == "Operator" or label.endswith("_Operator")
-            for label in node.get("labels", [])
-        )
+        node for node in grafeo_json["nodes"] if is_operator(node["labels"])
     ]
     if not ap_node:
-        raise ValueError("No AP node with id property found in the graph.")
+        raise IncompleteAP("No AP node with id property found in the graph.")
     if not task_node:
-        raise ValueError("No Task node with id property found in the graph.")
+        raise IncompleteAP("No Task node with id property found in the graph.")
 
     check_queries = {}
     check_queries["Analytical_Pattern"] = {
@@ -191,7 +194,8 @@ def Grafeo_to_AP(raw_data: dict) -> dict:
         source_internal = edge.get("_source")
         target_internal = edge.get("_target")
         rel_type = edge.get("_type").replace("__", ":") if edge.get("_type") else None
-        if not (source_internal and target_internal and rel_type):
+        # Grafeo's internal IDs start at 0.
+        if source_internal is None or target_internal is None or not rel_type:
             continue
 
         from_id = internal_to_user_id.get(source_internal)
@@ -218,40 +222,10 @@ def Grafeo_to_AP(raw_data: dict) -> dict:
     return {"ap": {"nodes": nodes_list, "edges": edges_list}}
 
 
-def grafeo_begin():
-    resp = requests.post(
-        f"{GRAFEO_URL}/transaction/start",
-        headers=GRAFEO_HEADERS,
-    )
-    if resp.status_code == 404:
-        # Some Grafeo deployments expose only /cypher and not transaction APIs.
-        logger.warning(
-            "Grafeo transaction API not available; falling back to /cypher mode"
-        )
-        return None
-    resp.raise_for_status()
-    payload = resp.json()
-    return payload.get("txId")
-
-
-def grafeo_execute(txId, query):
-    if txId is None:
-        resp = requests.post(
-            f"{GRAFEO_URL}/cypher",
-            json={"query": query},
-            headers=GRAFEO_HEADERS,
-        )
-        try:
-            resp.raise_for_status()
-        except requests.HTTPError as e:
-            raise requests.HTTPError(f"{e}. Grafeo response: {resp.text}") from e
-        return resp.json()
-
-    resp = requests.post(
-        f"{GRAFEO_URL}/transaction/{txId}/execute",
-        json={"query": query},
-        headers=GRAFEO_HEADERS,
-    )
+def _grafeo_post(path: str, txId: str | None = None, body: dict | None = None) -> dict:
+    """Call Grafeo, which takes the transaction, if any, in a header."""
+    headers = GRAFEO_HEADERS | ({"X-Session-Id": txId} if txId else {})
+    resp = requests.post(f"{GRAFEO_URL}{path}", json=body or {}, headers=headers)
     try:
         resp.raise_for_status()
     except requests.HTTPError as e:
@@ -259,23 +233,27 @@ def grafeo_execute(txId, query):
     return resp.json()
 
 
-def grafeo_commit(txId):
-    if txId is None:
-        return
-    resp = requests.post(
-        f"{GRAFEO_URL}/transaction/{txId}/commit",
-        headers=GRAFEO_HEADERS,
-    )
-    resp.raise_for_status()
+def grafeo_begin() -> str:
+    return _grafeo_post("/tx/begin")["session_id"]
 
 
-def grafeo_rollback(txId):
-    if txId is None:
-        return
-    requests.post(
-        f"{GRAFEO_URL}/transaction/{txId}/rollback",
-        headers=GRAFEO_HEADERS,
-    )
+def grafeo_execute(txId: str | None, query: str) -> dict:
+    """Run a query in the transaction, or on its own when txId is None."""
+    path = "/cypher" if txId is None else "/tx/query"
+    return _grafeo_post(path, txId, {"query": query})
+
+
+def grafeo_commit(txId: str) -> None:
+    _grafeo_post("/tx/commit", txId)
+
+
+def grafeo_rollback(txId: str) -> None:
+    """Roll back, logging a failure rather than raising it: callers roll back
+    while handling another error, which this one would hide."""
+    try:
+        _grafeo_post("/tx/rollback", txId)
+    except requests.RequestException as e:
+        logger.warning("Grafeo rollback failed", error=str(e))
 
 
 def store_AP_in_grafeo(ap: APRequest):
@@ -296,8 +274,7 @@ def store_AP_in_grafeo(ap: APRequest):
                 ) from e
             rows = response.get("rows", [])
             if rows:
-                grafeo_rollback(txId)
-                raise ValueError(
+                raise APAlreadyStored(
                     f"AP already exist: Node {node} with uuid {content['id']} already exists in Grafeo. Rolling back transaction."
                 )
         for idx, query in enumerate(grafeo_queries, start=1):
